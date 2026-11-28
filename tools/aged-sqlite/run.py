@@ -445,8 +445,12 @@ def requested_backing_bytes(bench: Bench) -> int:
 
 
 def size_of_block_device(device: Path) -> int:
-    with open(device, "rb") as source:
-        return source.seek(0, os.SEEK_END)
+    """Size in bytes from sysfs, which needs no access to the device: a baseline's medium, such as
+    a thin pool's data device, belongs to root. For a regular file, its length."""
+    if not stat.S_ISBLK(device.stat().st_mode):
+        return device.stat().st_size
+    sectors = int((Path("/sys/class/block") / device.resolve().name / "size").read_text())
+    return sectors * 512  # sysfs counts 512-byte sectors whatever the logical block size
 
 
 def format_backing(bench: Bench) -> None:
