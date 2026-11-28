@@ -126,8 +126,8 @@ It fills unused slots sequentially and reuses clean victims. Dirty mapping pages
 resident until successful checkpoint publication. Cache pressure can cause a read to
 publish a checkpoint before loading another page. Publication appends dirty snapshots,
 persists the inactive index, and then persists its descriptor before selecting the new root.
-Snapshot and index-body writes group up to 32 contiguous blocks (128 KiB) per io_uring
-submission. Each batch must complete exactly; publication retains its three fsync barriers.
+Snapshot and index-body writes group up to 256 contiguous blocks (1 MiB) per
+write. Each batch must complete exactly; publication retains its three fsync barriers.
 A failed batch latches the volume and leaves its dirty pages protected.
 Dirty page IDs are sorted before snapshot encoding with preallocated scratch included
 in the cache budget. When a read advances to the next mapping page, a miss can load up
@@ -216,6 +216,17 @@ file.
 `format_with_accounting` and `open_live_with_accounting` add opt-in cumulative I/O budgets through a private shared ledger. The ordinary APIs remain unmetered. See the unsafe file-lifetime contract in `rust/src/io_accounting.rs` before using this API.
 
 Tests require Linux, `io_uring`, and a temporary filesystem supporting `O_DIRECT`.
+
+### Request size on a block device
+
+On a block-device backing, `open_live` reads the request limits of the device's queue from
+`/sys/dev/block/<major>:<minor>/queue`: `max_sectors_kb`, `max_segments` and `chunk_sectors`.
+The engine then writes each data record, checkpoint batch and relocation record as several
+requests within those limits, and submits them together. A request larger than the limits makes
+io_uring move the write to a worker thread. A write is complete only when all its requests
+complete. On a 512 KiB NVMe queue, a full 1.3 MiB record is three requests. A regular-file
+backing keeps one request per write. `open_live` fails if it cannot read the limits.
+[ADR-07](ADR-07-PAGED-MAPPING-AND-CACHE.md) states the rule.
 
 ### Ownership of the backing
 
