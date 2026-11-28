@@ -165,6 +165,8 @@ pub struct ReleaseStats {
     pub flush_releases: u64,
     /// Releases triggered by space pressure while victims waited on buffered overwrites.
     pub pressure_releases: u64,
+    /// Releases that submitted their records in groups instead of one at a time.
+    pub grouped_releases: u64,
     /// Payloads-per-record histogram: [1], [2], [3-8], [9-32], [33-128], [129-337], [338].
     pub payload_histogram: [u64; 7],
 }
@@ -196,7 +198,7 @@ impl ReleaseStats {
             (self.footer_bytes + self.payload_bytes) as f64 / self.payload_bytes as f64
         };
         format!(
-            "records={} payloads={} payloads_per_record={:.3} backing_over_payload={:.3} footer_bytes={} payload_bytes={} full_releases={} flush_releases={} pressure_releases={} histogram={:?}",
+            "records={} payloads={} payloads_per_record={:.3} backing_over_payload={:.3} footer_bytes={} payload_bytes={} full_releases={} flush_releases={} pressure_releases={} grouped_releases={} histogram={:?}",
             self.records,
             self.payloads,
             if self.records == 0 {
@@ -210,6 +212,7 @@ impl ReleaseStats {
             self.full_releases,
             self.flush_releases,
             self.pressure_releases,
+            self.grouped_releases,
             self.payload_histogram,
         )
     }

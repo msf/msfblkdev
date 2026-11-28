@@ -162,6 +162,7 @@ impl Volume {
         let preparation = self.prepare_release();
         self.latch(preparation)?;
         if self.release_can_group() {
+            self.release_stats.grouped_releases += 1;
             let released = self.release_grouped();
             self.latch(released)?;
             self.write_buffer.clear();

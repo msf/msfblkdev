@@ -225,10 +225,7 @@ fn packed_record_recovers_all_mappings_after_a_partial_in_memory_update() -> io:
     };
     if let Some(path) = std::env::var_os(CRASH_TEST_BACKING) {
         let mut volume = open_live_with_options(PathBuf::from(path), options)?;
-        for page in (0..700).rev() {
-            volume.write_block(page * 336, &[(page % 251 + 1) as u8; BLOCK_SIZE])?;
-        }
-        volume.flush()?;
+        write_seven_hundred_pages(&mut volume)?;
         return Err(io::Error::other("packed release failpoint did not pause"));
     }
     for boundary in [
@@ -303,6 +300,73 @@ fn preflight_checkpoint_crashes_preserve_the_previous_complete_group() -> io::Re
                 let mut bytes = [0; BLOCK_SIZE];
                 reopened.read_block(lba, &mut bytes)?;
                 assert_eq!(bytes, [u8::from(lba < 672); BLOCK_SIZE]);
+            }
+            reopened.close()?;
+        }
+    }
+    Ok(())
+}
+
+/// The 700 one-page payloads both crash tests write, in reverse page order.
+fn write_seven_hundred_pages(volume: &mut Volume) -> io::Result<()> {
+    for page in (0..700).rev() {
+        volume.write_block(page * 336, &[(page % 251 + 1) as u8; BLOCK_SIZE])?;
+    }
+    volume.flush()
+}
+
+/// A release that does not fit the open segment takes the serial path: it writes and commits
+/// one record at a time. A crash after the first record's write, or inside its mapping update,
+/// recovers that record's 338 pages and nothing of the records not yet written. After the log
+/// fsync every page survives. 512-block segments make the 700-payload release cross a link;
+/// 32 of them leave room for the reserve.
+#[test]
+fn serial_release_recovers_only_completed_records_after_a_crash() -> io::Result<()> {
+    let options = VolumeOpenOptions {
+        write_buffer_bytes: 1024 * BLOCK_SIZE as u64,
+        ..VolumeOpenOptions::default()
+    };
+    if let Some(path) = std::env::var_os(CRASH_TEST_BACKING) {
+        let mut volume = open_live_with_options(PathBuf::from(path), options)?;
+        write_seven_hundred_pages(&mut volume)?;
+        return Err(io::Error::other("serial release failpoint did not pause"));
+    }
+    let serial_fixture = || -> io::Result<TemporaryBacking> {
+        let backing = TemporaryBacking::new()?;
+        format_segments(&backing, 700 * 336, 32, 512)?;
+        Ok(backing)
+    };
+    // The same release without a crash: serial, with a full first record.
+    let reference = serial_fixture()?;
+    let mut volume = open_live_with_options(&reference.0, options)?;
+    write_seven_hundred_pages(&mut volume)?;
+    let stats = volume.release_stats();
+    assert_eq!(stats.grouped_releases, 0, "the release crosses a segment");
+    assert!(stats.records >= 3, "{stats:?}");
+    volume.close()?;
+    for boundary in [
+        RECORD_WRITE_COMPLETE_FAILPOINT,
+        MAPPING_PUBLISHED_FAILPOINT,
+        LOG_FSYNC_COMPLETE_FAILPOINT,
+    ] {
+        for _ in 0..configured_crash_test_plan(3)?.repetitions {
+            let backing = serial_fixture()?;
+            sigkill_child_at_handshake(
+                "tests::packed_writes::serial_release_recovers_only_completed_records_after_a_crash",
+                &backing.0,
+                boundary,
+                Some(boundary),
+            )?;
+            let mut reopened = open_live_with_options(&backing.0, options)?;
+            for page in 0..700 {
+                let mut bytes = [0; BLOCK_SIZE];
+                reopened.read_block(page * 336, &mut bytes)?;
+                let byte = if boundary == LOG_FSYNC_COMPLETE_FAILPOINT || page < 338 {
+                    (page % 251 + 1) as u8
+                } else {
+                    0
+                };
+                assert_eq!(bytes, [byte; BLOCK_SIZE], "{boundary}, page {page}");
             }
             reopened.close()?;
         }
