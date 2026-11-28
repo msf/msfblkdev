@@ -33,10 +33,11 @@ pub(super) fn arm(log: &Log, descriptor: &CheckpointDescriptor) -> io::Result<bo
     )?;
     for table in 0..log.geometry.table_pages {
         let page = log.segments.table_page_image(table)?;
-        for i in 0..log.geometry.table_children(table) {
+        let children = log.geometry.table_children(table);
+        for (i, entry) in page.entries.iter().enumerate().take(children) {
             let segment = table * TABLE_ENTRIES as u32 + i as u32;
             if log.segments.state(segment) == SegmentState::PendingFree
-                && page.entries[i].state == SegmentState::Free
+                && entry.state == SegmentState::Free
             {
                 writeln!(gate, "victim={segment}")?;
             }

@@ -7,8 +7,10 @@ build-rust: build-ext4
 
 lint: lint-rust
 
+# The second pass lints code that only builds with test-failpoints (the live crash lab).
 lint-rust:
 	@cd rust && cargo fmt --check && cargo clippy --all-targets --features lab -- -D warnings
+	@cd rust && cargo clippy --all-targets --features test-failpoints,lab -- -D warnings
 
 test:
 	@cd rust && cargo run --quiet --features lab --bin block-storage-lab -- test
