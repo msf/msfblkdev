@@ -142,18 +142,22 @@ class StopRule:
     """docs/BLOCKCHECK-PLAN.md endurance stop rule for the 4 GiB scale.
 
     Steady state: two consecutive windows agree within `tolerance` on throughput and write
-    amplification.
+    amplification. `minimum_seconds` of aging must also pass before a steady run stops, so that
+    one long run can replace several short repeats; the maximum multiple still ends any run.
     """
 
     minimum_multiple: float = 3.0
     maximum_multiple: float = 10.0
     tolerance: float = 0.05
+    minimum_seconds: float = 0.0
 
-    def decide(self, device_bytes: int, backing_bytes: int, windows: list[Window]) -> str | None:
+    def decide(self, device_bytes: int, backing_bytes: int, windows: list[Window],
+               aged_seconds: float = 0.0) -> str | None:
         multiple = device_bytes / backing_bytes
         if multiple >= self.maximum_multiple:
             return "maximum"
-        if multiple >= self.minimum_multiple and self.steady(windows):
+        if (multiple >= self.minimum_multiple and aged_seconds >= self.minimum_seconds
+                and self.steady(windows)):
             return "steady"
         return None
 

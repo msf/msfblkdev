@@ -85,6 +85,13 @@ class StopRuleTest(unittest.TestCase):
         self.assertIsNone(self.rule.decide(5 * GIB, GIB, windows))
         self.assertEqual(self.rule.decide(10 * GIB, GIB, windows), "maximum")
 
+    def test_steady_windows_before_the_minimum_time_continue(self):
+        rule = StopRule(minimum_multiple=3, maximum_multiple=10, tolerance=0.05, minimum_seconds=900)
+        windows = [Window(1000, 2.0), Window(1000, 2.0)]
+        self.assertIsNone(rule.decide(3 * GIB, GIB, windows, aged_seconds=899))
+        self.assertEqual(rule.decide(3 * GIB, GIB, windows, aged_seconds=900), "steady")
+        self.assertEqual(rule.decide(10 * GIB, GIB, windows, aged_seconds=1), "maximum")
+
     def test_one_window_is_never_steady(self):
         self.assertFalse(self.rule.steady([Window(1, 1)]))
 

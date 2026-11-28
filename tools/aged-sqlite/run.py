@@ -169,7 +169,7 @@ class Bench:
 def parse_args(argv: list[str]) -> Config:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--client", choices=sorted(clients.CLIENTS), default="ycsb-sqlite")
-    parser.add_argument("--workload", default="a", help="a or f for YCSB, uniform or zipf for fio")
+    parser.add_argument("--workload", default="a", help="a, b or f for YCSB, uniform or zipf for fio")
     parser.add_argument("--fs", dest="filesystem", choices=("ext4", "xfs"), default="ext4",
                         help="filesystem on our device for filesystem clients")
     parser.add_argument("--size-gib", type=int, choices=BENCH_SIZES_GIB, default=8,
@@ -190,6 +190,8 @@ def parse_args(argv: list[str]) -> Config:
     parser.add_argument("--min-multiple", type=float, default=3.0)
     parser.add_argument("--max-multiple", type=float, default=10.0)
     parser.add_argument("--steady-tolerance", type=float, default=0.05)
+    parser.add_argument("--min-minutes", type=float, default=0.0,
+                        help="minimum aging time (calibration and windows) before a steady run stops")
     parser.add_argument("--sample-seconds", type=float, default=30.0)
     parser.add_argument("--max-hours", type=float, default=6.0)
     parser.add_argument("--seed", type=int, default=123)
@@ -225,7 +227,7 @@ def parse_args(argv: list[str]) -> Config:
         backing=args.backing, backing_mib=args.backing_mib, erase_backing_device=args.erase_backing_device,
         min_logical_fill=args.min_logical_fill, client_fill=args.client_fill,
         calibration_units=args.calibration_units,
-        stop=StopRule(args.min_multiple, args.max_multiple, args.steady_tolerance),
+        stop=StopRule(args.min_multiple, args.max_multiple, args.steady_tolerance, args.min_minutes * 60),
         sample_seconds=args.sample_seconds, max_hours=args.max_hours, seed=args.seed,
         daemon=args.daemon, msfblkctl=args.msfblkctl, daemon_args=daemon_args, ycsb_properties=args.ycsb_properties,
         perf=args.perf, perf_frequency=args.perf_frequency, keep_latency_csv=args.keep_latency_csv,
@@ -676,6 +678,7 @@ def age(bench: Bench) -> str:
     """Runs workload windows until the stop rule decides. Returns the reason."""
     config = bench.config
     calibration_units = config.calibration_units or bench.client.calibration_units
+    started = time.monotonic()
     calibration = measured_phase(bench, "calibration", calibration_units, config.seed + 1)
     units = next_window_units(bench, calibration)
     device_bytes, windows = calibration.device_write_bytes, []
@@ -686,7 +689,8 @@ def age(bench: Bench) -> str:
         windows.append(Window(phase.operations_per_second, phase.write_amplification))
         # Each window sizes the next: the short calibration over- or underestimates bytes per unit.
         units = next_window_units(bench, phase)
-        reason = config.stop.decide(device_bytes, bench.facts["backing_bytes"], windows)
+        reason = config.stop.decide(device_bytes, bench.facts["backing_bytes"], windows,
+                                    time.monotonic() - started)
         if reason:
             return reason
     raise Failure("the window limit ended the run before the stop rule decided")
@@ -1002,6 +1006,9 @@ def main(argv: list[str]) -> int:
     signal.signal(signal.SIGHUP, interrupt)
     config = parse_args(argv)
     bench = new_bench(config)
+    # The exact invocation, for the report; every command it runs is logged as "run <label>: ...".
+    bench.facts["argv"] = shlex.join([sys.executable, str(Path(__file__).resolve()), *argv])
+    note(bench, f"argv: {bench.facts['argv']}")
     note(bench, f"evidence: {config.evidence}")
     result = "FAIL"
     try:
