@@ -48,13 +48,23 @@ impl Volume {
         let page_count = (*pages.end() - *pages.start() + 1) as usize;
         let capacity = self.mapping.cache.snapshot().sizing.capacity;
         assert!(page_count <= capacity, "chunk fits the cache");
-        // Every page must be unmapped before any checkpoint can pass the record's LSN.
-        let unrelated_dirty = self
-            .mapping
-            .cache
-            .dirty_pages()
-            .filter(|(page_id, _)| !pages.contains(page_id))
+        // Every page must be unmapped before any checkpoint can pass the record's LSN. Dirty
+        // pages outside the chunk: all dirty pages minus the chunk's dirty ones, one lookup per
+        // chunk page instead of a walk over every cache slot.
+        let chunk_dirty = pages
+            .clone()
+            .filter(|&page_id| self.mapping.cache.is_dirty(page_id))
             .count();
+        let unrelated_dirty = self.mapping.cache.dirty_count() - chunk_dirty;
+        debug_assert_eq!(
+            unrelated_dirty,
+            self.mapping
+                .cache
+                .dirty_pages()
+                .filter(|(page_id, _)| !pages.contains(page_id))
+                .count(),
+            "the union count matches a scan of the cache"
+        );
         if unrelated_dirty + page_count > capacity {
             self.mapping
                 .publish(&mut self.backing_io, &self.backing, &mut self.log)?;
