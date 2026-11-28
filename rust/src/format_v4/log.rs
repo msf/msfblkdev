@@ -6,7 +6,7 @@ use super::{
     mapping_index::MappingIndex,
     segments::Segments,
     small_records::SegmentLink,
-    storage::{self, BATCH_BLOCKS},
+    storage::{self, METADATA_BATCH_BLOCKS},
 };
 use crate::{AlignedBlock, BLOCK_SIZE, accounted_io::BackingIo, invalid_data};
 use std::{fs::File, io};
@@ -62,7 +62,7 @@ pub(crate) struct Log {
     /// Blocks appended on both heads since the active root was published.
     pub(crate) blocks_since_checkpoint: u64,
     pub(crate) writes: LogWrites,
-    /// `BATCH_BLOCKS` aligned blocks for staging metadata records.
+    /// `METADATA_BATCH_BLOCKS` aligned blocks for staging metadata records.
     pub(crate) scratch: Box<[AlignedBlock]>,
 }
 
@@ -179,7 +179,7 @@ impl Log {
         id: HeadId,
         headers: &[RecordHeader],
     ) -> io::Result<()> {
-        assert!(!headers.is_empty() && headers.len() <= BATCH_BLOCKS);
+        assert!(!headers.is_empty() && headers.len() <= METADATA_BATCH_BLOCKS);
         let first = headers[0];
         assert_eq!(
             first.boundary,

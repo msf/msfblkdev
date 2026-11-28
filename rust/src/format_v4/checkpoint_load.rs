@@ -10,7 +10,7 @@ use super::{
     mapping_page::{MappingPageRecord, PageExpectation},
     segment_table::{SegmentState, SegmentTablePage, TablePageExpectation},
     segments::Segments,
-    storage::BATCH_BLOCKS,
+    storage::METADATA_BATCH_BLOCKS,
 };
 use crate::{
     AlignedBlock, BLOCK_SIZE, MAX_BACKING_BLOCKS,
@@ -165,9 +165,9 @@ pub(crate) fn load_candidate(
     }
     let mut scratch = Vec::new();
     scratch
-        .try_reserve_exact(BATCH_BLOCKS)
+        .try_reserve_exact(METADATA_BATCH_BLOCKS)
         .map_err(|_| io::Error::other("scratch allocation failed"))?;
-    scratch.resize_with(BATCH_BLOCKS, || AlignedBlock([0; BLOCK_SIZE]));
+    scratch.resize_with(METADATA_BATCH_BLOCKS, || AlignedBlock([0; BLOCK_SIZE]));
     let scratch = scratch.into_boxed_slice();
     Ok(Loaded {
         #[cfg(test)]

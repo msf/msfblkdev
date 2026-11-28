@@ -8,7 +8,7 @@ use super::{
     geometry::{DIRECT_POINTERS, INDIRECT_POINTERS, TABLE_POINTERS},
     log::Log,
     mapping_page::encode_snapshot,
-    storage::{self, BATCH_BLOCKS},
+    storage::{self, METADATA_BATCH_BLOCKS},
 };
 use crate::{
     AlignedBlock, BLOCK_SIZE, accounted_io::BackingIo, invalid_data, mapping_cache::MappingCache,
@@ -20,8 +20,8 @@ mod live_gate;
 
 /// Consecutive one-block metadata records staged for one positional write.
 struct Batch {
-    headers: [RecordHeader; BATCH_BLOCKS],
-    ids: [u32; BATCH_BLOCKS],
+    headers: [RecordHeader; METADATA_BATCH_BLOCKS],
+    ids: [u32; METADATA_BATCH_BLOCKS],
     count: usize,
 }
 
@@ -29,8 +29,8 @@ impl Batch {
     fn new(log: &Log) -> Self {
         Self {
             headers: [log.metadata_header(HeadId::User, RecordKind::SegmentTablePage);
-                BATCH_BLOCKS],
-            ids: [0; BATCH_BLOCKS],
+                METADATA_BATCH_BLOCKS],
+            ids: [0; METADATA_BATCH_BLOCKS],
             count: 0,
         }
     }
@@ -53,7 +53,8 @@ impl Batch {
     }
 
     fn is_full(&self, log: &Log) -> bool {
-        self.count == BATCH_BLOCKS || self.count as u32 == log.head(HeadId::User).room(log.geometry)
+        self.count == METADATA_BATCH_BLOCKS
+            || self.count as u32 == log.head(HeadId::User).room(log.geometry)
     }
 }
 
@@ -217,7 +218,7 @@ impl Log {
             batch.headers[batch.count] = header;
             batch.ids[batch.count] = table;
             batch.count += 1;
-            if batch.count == BATCH_BLOCKS {
+            if batch.count == METADATA_BATCH_BLOCKS {
                 self.flush_table_pages(io, backing, &mut batch)?;
             }
         }

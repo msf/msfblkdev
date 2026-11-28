@@ -262,7 +262,7 @@ pub(super) fn format_heap_fits(geometry: Geometry) -> io::Result<bool> {
 /// Fixed per-volume scratch: staging batch, read and footer blocks, read-ahead, iovecs and the
 /// recovery touched-page bitmap.
 fn fixed_scratch_bytes(geometry: Geometry, buffer_blocks: usize) -> u64 {
-    let batch = storage::BATCH_BLOCKS as u64 * BLOCK_SIZE as u64;
+    let batch = storage::METADATA_BATCH_BLOCKS as u64 * BLOCK_SIZE as u64;
     let read_ahead = super::page_read::READ_AHEAD_PAGES as u64 * BLOCK_SIZE as u64;
     let iovecs = (crate::MAXIMUM_PAYLOAD_BLOCKS as u64 + 1) * size_of::<libc::iovec>() as u64;
     let touched = u64::from(geometry.page_count).div_ceil(64) * 8;

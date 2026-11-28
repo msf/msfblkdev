@@ -6,10 +6,15 @@ use crate::format_v4::{
 use crate::io_accounting::{Reader, Writer};
 use crate::mapping_cache::sizing::Sizing;
 
-/// Eight 512-block segments: one publication of 65 snapshots stays inside segment 0.
+/// Mapping snapshots per positional write.
+const BATCH: u32 = crate::format_v4::storage::METADATA_BATCH_BLOCKS as u32;
+/// Dirty pages that fill two snapshot batches and start a third.
+const PAGES: u32 = 2 * BATCH + 1;
+
+/// Eight 2,048-block segments: one publication of `PAGES` snapshots stays inside segment 0.
 fn fixture(pages: u32) -> io::Result<TemporaryBacking> {
     let backing = TemporaryBacking::new()?;
-    format_segments(&backing, pages * 336, 8, 512)?;
+    format_segments(&backing, pages * 336, 8, 2048)?;
     Ok(backing)
 }
 
@@ -25,9 +30,18 @@ fn options(pages: u32) -> VolumeOpenOptions {
     }
 }
 
+/// A payload that names its page, distinct for every page.
+fn payload(page: u32) -> [u8; BLOCK_SIZE] {
+    let mut block = [0; BLOCK_SIZE];
+    for chunk in block.as_chunks_mut::<4>().0 {
+        chunk.copy_from_slice(&(page + 1).to_le_bytes());
+    }
+    block
+}
+
 fn dirty(volume: &mut Volume, pages: u32) -> io::Result<()> {
     for page in 0..pages {
-        volume.write_block(page * 336, &[page as u8 + 1; BLOCK_SIZE])?;
+        volume.write_block(page * 336, &payload(page))?;
     }
     volume.flush()
 }
@@ -37,7 +51,7 @@ fn verify(backing: &TemporaryBacking, pages: u32) -> io::Result<()> {
     for page in 0..pages {
         let mut bytes = [0; BLOCK_SIZE];
         volume.read_block(page * 336, &mut bytes)?;
-        assert_eq!(bytes, [page as u8 + 1; BLOCK_SIZE]);
+        assert_eq!(bytes, payload(page));
     }
     volume.close()
 }
@@ -54,7 +68,7 @@ fn load(backing: &TemporaryBacking) -> io::Result<checkpoint_load::Loaded> {
 
 #[test]
 fn checkpoint_batches_preserve_records_and_exact_io_at_chunk_boundaries() -> io::Result<()> {
-    for pages in [1, 2, 31, 32, 33, 65] {
+    for pages in [1, 2, BATCH - 1, BATCH, BATCH + 1, PAGES] {
         let backing = fixture(pages)?;
         let ledger = TemporaryBacking::new()?;
         // SAFETY: the private ledger outlives all handles and has no external writers.
@@ -69,10 +83,11 @@ fn checkpoint_batches_preserve_records_and_exact_io_at_chunk_boundaries() -> io:
         let before = reader.snapshot()?;
         volume.close()?;
         let after = reader.snapshot()?;
-        // Snapshot batches of 32, one direct page, one descriptor; no segment changed state.
+        // Snapshot batches of `BATCH`, one direct page, one descriptor; no segment changed
+        // state.
         assert_eq!(
             after.write_completed_operations - before.write_completed_operations,
-            u64::from(pages.div_ceil(32) + 2)
+            u64::from(pages.div_ceil(BATCH) + 2)
         );
         assert_eq!(
             after.write_completed_bytes - before.write_completed_bytes,
@@ -121,40 +136,44 @@ fn short_checkpoint_batches_latch_pressure_failure_and_keep_dirty_pages() -> io:
         (false, 8 * BLOCK_SIZE + 512),
         (true, 0),
     ] {
-        let backing = fixture(66)?;
-        let mut volume = open_live_with_options(&backing.0, options(65))?;
-        dirty(&mut volume, 65)?;
+        let backing = fixture(PAGES + 1)?;
+        let mut volume = open_live_with_options(&backing.0, options(PAGES))?;
+        dirty(&mut volume, PAGES)?;
         let active_lsn = volume.log.checkpoint_lsn();
         let tail = user_position(&volume);
-        // The second snapshot batch starts 33 blocks after the tail; the direct page follows
-        // all 65 snapshots.
+        // The second snapshot batch starts `BATCH + 1` blocks after the tail; the direct page
+        // follows all `PAGES` snapshots.
         let at = if index_failure {
-            tail.boundary + 66
+            tail.boundary + PAGES + 1
         } else {
-            tail.boundary + 33
+            tail.boundary + BATCH + 1
         };
         volume.inject_metadata_short_write(at, prefix_bytes);
-        // A new page needs a victim; all 65 cache slots are dirty.
-        assert!(volume.read_block(65 * 336, &mut [0; BLOCK_SIZE]).is_err());
+        // A new page needs a victim; all `PAGES` cache slots are dirty.
+        assert!(
+            volume
+                .read_block(PAGES * 336, &mut [0; BLOCK_SIZE])
+                .is_err()
+        );
         assert!(volume.failed);
         assert_eq!(volume.log.checkpoint_lsn(), active_lsn);
-        assert_eq!(volume.mapping_stats().cache.dirty_slots, 65);
+        assert_eq!(volume.mapping_stats().cache.dirty_slots, PAGES as usize);
         assert_eq!(volume.mapping_stats().checkpoint_failures, 1);
         assert_eq!(
             volume.mapping_stats().io.page_writes,
-            if index_failure { 65 } else { 32 }
+            u64::from(if index_failure { PAGES } else { BATCH })
         );
         assert_eq!(volume.mapping_stats().io.index_bytes_written, 0);
         assert!(volume.write_block(0, &[255; BLOCK_SIZE]).is_err());
         assert!(volume.flush().is_err());
         assert!(volume.close().is_err());
         if prefix_bytes.is_multiple_of(BLOCK_SIZE) {
-            verify(&backing, 65)?;
+            verify(&backing, PAGES)?;
         } else {
             // The independent header checksum at byte 4072 was not written: recognizable
             // damaged metadata fails closed instead of being skipped.
             let before = std::fs::read(&backing.0)?;
-            let error = open_live_with_options(&backing.0, options(65))
+            let error = open_live_with_options(&backing.0, options(PAGES))
                 .err()
                 .unwrap();
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -167,10 +186,10 @@ fn short_checkpoint_batches_latch_pressure_failure_and_keep_dirty_pages() -> io:
 
 #[test]
 fn missing_snapshot_blocks_do_not_publish_later_out_of_order_records() -> io::Result<()> {
-    for missing in [0, 7, 31, 32, 64] {
-        let backing = fixture(65)?;
-        let mut volume = open_live_with_options(&backing.0, options(65))?;
-        dirty(&mut volume, 65)?;
+    for missing in [0, 7, BATCH - 1, BATCH, 2 * BATCH] {
+        let backing = fixture(PAGES)?;
+        let mut volume = open_live_with_options(&backing.0, options(PAGES))?;
+        dirty(&mut volume, PAGES)?;
         let tail = user_position(&volume);
         let mut io = BackingIo::new(None)?;
         volume
@@ -184,7 +203,7 @@ fn missing_snapshot_blocks_do_not_publish_later_out_of_order_records() -> io::Re
             u64::from(tail.boundary + 1 + missing) * BLOCK_SIZE as u64,
         )?;
         file.sync_all()?;
-        verify(&backing, 65)?;
+        verify(&backing, PAGES)?;
     }
     Ok(())
 }
@@ -192,23 +211,24 @@ fn missing_snapshot_blocks_do_not_publish_later_out_of_order_records() -> io::Re
 #[test]
 fn batched_checkpoint_survives_sigkill_before_root_publication() -> io::Result<()> {
     if let Some(path) = std::env::var_os(CRASH_TEST_BACKING) {
-        return open_live_with_options(PathBuf::from(path), options(65))?.close();
+        return open_live_with_options(PathBuf::from(path), options(PAGES))?.close();
     }
+    // Before and after each batch edge, then each later barrier.
     let boundaries = [
-        "mapping-page-write-before-32",
-        "mapping-page-write-complete-31",
-        "mapping-page-write-complete-63",
-        "mapping-page-write-complete-64",
-        "direct-page-write-complete-0",
-        "checkpoint-records-fsync-complete",
-        DESCRIPTOR_WRITE_COMPLETE_FAILPOINT,
-        DESCRIPTOR_FSYNC_COMPLETE_FAILPOINT,
+        format!("mapping-page-write-before-{BATCH}"),
+        format!("mapping-page-write-complete-{}", BATCH - 1),
+        format!("mapping-page-write-complete-{}", 2 * BATCH - 1),
+        format!("mapping-page-write-complete-{}", 2 * BATCH),
+        "direct-page-write-complete-0".to_owned(),
+        "checkpoint-records-fsync-complete".to_owned(),
+        DESCRIPTOR_WRITE_COMPLETE_FAILPOINT.to_owned(),
+        DESCRIPTOR_FSYNC_COMPLETE_FAILPOINT.to_owned(),
     ];
-    for boundary in boundaries {
+    for boundary in &boundaries {
         for _ in 0..configured_crash_test_plan(boundaries.len() as u64)?.repetitions {
-            let backing = fixture(65)?;
-            let mut volume = open_live_with_options(&backing.0, options(65))?;
-            dirty(&mut volume, 65)?;
+            let backing = fixture(PAGES)?;
+            let mut volume = open_live_with_options(&backing.0, options(PAGES))?;
+            dirty(&mut volume, PAGES)?;
             drop(volume);
             sigkill_child_at_handshake(
                 "tests::checkpoint_batches::batched_checkpoint_survives_sigkill_before_root_publication",
@@ -216,7 +236,7 @@ fn batched_checkpoint_survives_sigkill_before_root_publication() -> io::Result<(
                 boundary,
                 Some(boundary),
             )?;
-            verify(&backing, 65)?;
+            verify(&backing, PAGES)?;
         }
     }
     Ok(())

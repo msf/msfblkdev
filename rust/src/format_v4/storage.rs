@@ -20,8 +20,12 @@ use std::{
     path::Path,
 };
 
-/// Consecutive one-block records per positional write (128 KiB), as in format 3.
+/// Consecutive blocks per positional write when zeroing or loading (128 KiB), as in format 3.
 pub(crate) const BATCH_BLOCKS: usize = 32;
+/// Consecutive one-block metadata records the log stages for one positional write (1 MiB). A
+/// checkpoint publication writes every dirty mapping page, up to 12 MiB for a 4 GiB volume, and
+/// waits for each write; 32-block writes meant about 98 serial waits per publication.
+pub(crate) const METADATA_BATCH_BLOCKS: usize = 256;
 
 /// Format-time choices. `blocks_per_segment` of zero selects the largest eligible size for 100% logical fill.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -146,7 +150,7 @@ pub(crate) fn write_blocks(
     physical_block: u32,
     blocks: &[AlignedBlock],
 ) -> io::Result<()> {
-    assert!(!blocks.is_empty() && blocks.len() <= BATCH_BLOCKS);
+    assert!(!blocks.is_empty() && blocks.len() <= METADATA_BATCH_BLOCKS);
     assert_eq!(
         size_of::<AlignedBlock>(),
         BLOCK_SIZE,
