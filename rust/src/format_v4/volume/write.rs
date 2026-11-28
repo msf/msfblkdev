@@ -1,16 +1,18 @@
 use super::*;
+use crate::MAXIMUM_PAYLOAD_BLOCKS;
+use crate::accounted_io::{WriteKind, WriteRequests};
 use crate::format_v4::{
     NO_PREVIOUS_BOUNDARY, RecordHeader, RecordKind,
     data_record::DataRecord,
     heads::plan_append,
     reservation::{Reservation, ensure_user_space},
 };
-use crate::{MAXIMUM_PAYLOAD_BLOCKS, accounted_io::submit_user_record};
-use io_uring::{opcode, squeue, types};
+use io_uring::types;
 use std::os::fd::AsRawFd;
 
 /// Data records one release submits together before it waits for them. A full default buffer
-/// (1,014 blocks) packs into three records; a larger configured buffer takes several groups.
+/// (1,014 blocks) packs into three records; a larger configured buffer takes several groups. A
+/// group holds fewer records when their write requests would not fit one ring.
 const RECORDS_IN_FLIGHT: usize = 4;
 
 /// Preallocated state for the records one grouped release has in flight: each record's LBAs and
@@ -78,18 +80,17 @@ fn encode_data_record(
     Ok(record)
 }
 
-/// The `writev` of `record`: its payloads by reference from the buffer arena, then `footer`.
-/// `iovecs` must stay untouched until the write completes.
-fn record_write(
-    backing: &File,
+/// Fills `iovecs` with the blocks of `record`, one iovec each: its payloads by reference from
+/// the buffer arena, then `footer`. `iovecs` must stay untouched until the record's writes
+/// complete.
+fn record_iovecs(
     buffer: &WriteBackBuffer,
     record: &DataRecord,
     geometry: Geometry,
     footer: &AlignedBlock,
     iovecs: &mut ReleaseIovecs,
-) -> io::Result<(squeue::Entry, i32)> {
+) -> io::Result<()> {
     let count = record.header.payload_count(geometry)?;
-    let start = record.header.start(geometry)?;
     let iovecs = &mut iovecs.0;
     iovecs.clear();
     for &lba in record.lba_ids.iter().take(count) {
@@ -105,14 +106,7 @@ fn record_write(
         iov_base: footer.0.as_ptr() as *mut libc::c_void,
         iov_len: BLOCK_SIZE,
     });
-    let write = opcode::Writev::new(
-        types::Fd(backing.as_raw_fd()),
-        iovecs.as_ptr(),
-        iovecs.len() as u32,
-    )
-    .offset(u64::from(start) * BLOCK_SIZE as u64)
-    .build();
-    Ok((write, ((count + 1) * BLOCK_SIZE) as i32))
+    Ok(())
 }
 
 impl Volume {
@@ -265,56 +259,23 @@ impl Volume {
         result
     }
 
-    /// Writes the buffer as groups of up to `RECORDS_IN_FLIGHT` records: it submits a group's
-    /// writes together and waits for all of them, then commits each record and installs its
-    /// mappings in LSN order. A failed or short write installs nothing of its group; the caller
+    /// Writes the buffer as groups of up to `RECORDS_IN_FLIGHT` records: it submits the write
+    /// requests of a group together and waits for all of them, then commits each record and
+    /// installs its mappings in LSN order. A record counts as written only when all its requests
+    /// have completed. A failed or short request installs nothing of its group; the caller
     /// latches the volume. Records that completed beside a failed one are never acknowledged,
     /// and recovery replays only the log's valid prefix. A crash can leave completed records
     /// after a missing one; this is safe only because no group crosses a segment link and
     /// recovery zeroes from the tail to the end of the open segment.
     fn release_groups(&mut self, group: &mut ReleaseGroup) -> io::Result<()> {
         let geometry = self.log.geometry;
-        let volume_id = self.log.volume_id;
         let mut start = 0;
         // Bounded by the buffer: every group writes at least one payload.
         while start < self.write_buffer.len() {
-            let mut head = self.log.head(HeadId::User);
-            let mut entries: [squeue::Entry; RECORDS_IN_FLIGHT] =
-                std::array::from_fn(|_| opcode::Nop::new().build());
-            let mut expected = [0_i32; RECORDS_IN_FLIGHT];
-            let mut records = 0;
-            while records < RECORDS_IN_FLIGHT && start < self.write_buffer.len() {
-                let room = head.payload_room(geometry);
-                assert!(room > 0, "a grouped release fits the open segment");
-                let end = (start + room).min(self.write_buffer.len());
-                let header = head.header(
-                    RecordKind::Data,
-                    volume_id,
-                    self.log.next_lsn + records as u64,
-                    (end - start) as u32,
-                );
-                head.advance(header);
-                group.records[records] = encode_data_record(
-                    &self.write_buffer,
-                    volume_id,
-                    geometry,
-                    header,
-                    start..end,
-                    &mut group.footers[records].0,
-                )?;
-                (entries[records], expected[records]) = record_write(
-                    &self.backing,
-                    &self.write_buffer,
-                    &group.records[records],
-                    geometry,
-                    &group.footers[records],
-                    &mut group.iovecs[records],
-                )?;
-                records += 1;
-                start = end;
-            }
-            self.backing_io
-                .write_batch(&entries[..records], &expected[..records])?;
+            let mut requests = WriteRequests::new();
+            let records;
+            (records, start) = self.encode_group(group, start, &mut requests)?;
+            self.backing_io.write(&requests, WriteKind::UserRecords)?;
             for record in &group.records[..records] {
                 #[cfg(any(test, feature = "test-failpoints"))]
                 crate::pause_at_test_failpoint(crate::RECORD_WRITE_COMPLETE_FAILPOINT)?;
@@ -325,6 +286,60 @@ impl Volume {
             }
         }
         Ok(())
+    }
+
+    /// Encodes the next group from buffer position `start`: up to `RECORDS_IN_FLIGHT` records
+    /// whose write requests fit one batch, and adds those requests to `requests`. Returns the
+    /// group's record count and the buffer position after it.
+    fn encode_group(
+        &self,
+        group: &mut ReleaseGroup,
+        mut start: usize,
+        requests: &mut WriteRequests,
+    ) -> io::Result<(usize, usize)> {
+        let geometry = self.log.geometry;
+        let volume_id = self.log.volume_id;
+        let limits = self.backing_io.write_limits;
+        let mut head = self.log.head(HeadId::User);
+        let mut records = 0;
+        while records < RECORDS_IN_FLIGHT && start < self.write_buffer.len() {
+            let room = head.payload_room(geometry);
+            assert!(room > 0, "a grouped release fits the open segment");
+            let end = (start + room).min(self.write_buffer.len());
+            let header = head.header(
+                RecordKind::Data,
+                volume_id,
+                self.log.next_lsn + records as u64,
+                (end - start) as u32,
+            );
+            let first_block = header.start(geometry)?;
+            // The first record always fits: one record needs at most one batch of requests.
+            let needed = limits.requests(u64::from(first_block), end - start + 1);
+            if needed.count() > requests.remaining() {
+                break;
+            }
+            head.advance(header);
+            group.records[records] = encode_data_record(
+                &self.write_buffer,
+                volume_id,
+                geometry,
+                header,
+                start..end,
+                &mut group.footers[records].0,
+            )?;
+            record_iovecs(
+                &self.write_buffer,
+                &group.records[records],
+                geometry,
+                &group.footers[records],
+                &mut group.iovecs[records],
+            )?;
+            let fd = types::Fd(self.backing.as_raw_fd());
+            requests.push_vectored(fd, &group.iovecs[records].0, first_block, limits);
+            records += 1;
+            start = end;
+        }
+        Ok((records, start))
     }
 
     fn write_record(&mut self, range: std::ops::Range<usize>) -> io::Result<()> {
@@ -359,15 +374,21 @@ impl Volume {
         let count = record.header.payload_count(self.log.geometry)?;
         let start = record.header.start(self.log.geometry)?;
         self.retain_user_record(start, &record.lba_ids[..count])?;
-        let (write, expected) = record_write(
-            &self.backing,
+        record_iovecs(
             &self.write_buffer,
             record,
             self.log.geometry,
             &self.footer_scratch,
             &mut self.release_iovecs,
         )?;
-        submit_user_record(&mut self.backing_io, write, record.header.lsn, expected)
+        let mut requests = WriteRequests::new();
+        requests.push_vectored(
+            types::Fd(self.backing.as_raw_fd()),
+            &self.release_iovecs.0,
+            start,
+            self.backing_io.write_limits,
+        );
+        self.backing_io.write(&requests, WriteKind::UserRecords)
     }
 
     /// Installs the mappings of a completed record, one mapping page at a time.

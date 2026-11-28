@@ -4,8 +4,8 @@ use io_uring::{IoUring, opcode, squeue};
 use std::{fs::File, io};
 
 /// Operations one batch submits at once, and so the ring's size (TODO-2): checkpoint-load reads
-/// through `BackingIo::read_blocks`, and a grouped release's data-record writes through
-/// `BackingIo::write_batch`. Every other operation keeps one request in flight.
+/// through `BackingIo::read_blocks`, and the requests of one or more writes through
+/// `BackingIo::write`. Every other operation keeps one request in flight.
 pub(crate) const READ_BATCH_BLOCKS: usize = 64;
 
 #[cfg(test)]
@@ -14,7 +14,15 @@ pub(crate) mod fault_plan;
 pub(crate) mod fsync01;
 pub(crate) mod split;
 
-pub(crate) use split::WriteLimits;
+pub(crate) use split::{WriteLimits, WriteRequests};
+
+/// What a `BackingIo::write` writes, which decides whether FSYNC-01 can still replay the epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WriteKind {
+    /// Foreground data records. Only the foreground writer retains their bytes for FSYNC-01, so
+    /// they keep the records-only state.
+    UserRecords,
+}
 
 struct ExactIo {
     ring: Option<IoUring>,
@@ -61,9 +69,12 @@ pub(super) struct BackingIo {
     pub(super) metadata_short_write: Option<(u32, usize)>,
     #[cfg(test)]
     pub(super) metadata_short_read: Option<usize>,
-    /// The next `write_batch` reports this entry as a short write (tests only).
+    /// The next batched `write` reports this request as a short write (tests only).
     #[cfg(test)]
     pub(super) fail_batch_write: Option<usize>,
+    /// When set, each `write` appends its requests as (first block, bytes) pairs (tests only).
+    #[cfg(test)]
+    pub(crate) observed_writes: Option<Vec<Vec<(u64, i32)>>>,
 }
 
 impl BackingIo {
@@ -91,48 +102,64 @@ impl BackingIo {
             metadata_short_read: None,
             #[cfg(test)]
             fail_batch_write: None,
+            #[cfg(test)]
+            observed_writes: None,
         })
     }
 }
 
 impl BackingIo {
-    /// Whether `write_batch` may submit several writes at once: the I/O ledger and the test fault
-    /// seams count operations one by one, so with either attached writes go one at a time.
+    /// Whether `write` may submit several requests at once: the I/O ledger and the test fault
+    /// seams count operations one by one, so with either attached requests go one at a time.
     pub(crate) fn batches_writes(&self) -> bool {
         self.accounting.is_none() && !self.exact.has_seams()
     }
 
-    /// Submits user data-record writes together and waits for all of them. Operation `i` must
-    /// return `expected[i]`. Call only when `batches_writes` holds. Like `submit_user_record`,
-    /// it keeps the records-only state, because these are foreground records.
-    pub(crate) fn write_batch(
-        &mut self,
-        entries: &[squeue::Entry],
-        expected: &[i32],
-    ) -> io::Result<()> {
-        assert!(
-            self.batches_writes(),
-            "a write batch has no ledger or test seam"
-        );
-        debug_assert!(
-            entries
-                .iter()
-                .all(|entry| entry.get_opcode() == u32::from(opcode::Writev::CODE)),
-            "a write batch holds data-record writevs only"
-        );
+    /// Writes `requests`, the requests of one or more writes, and returns when all of them have
+    /// completed. It submits them together when `batches_writes` holds, else one at a time and
+    /// stops at the first failure. It fails if any request fails or is short, and does not tell
+    /// which requests completed: the caller then counts none of these writes as written.
+    pub(crate) fn write(&mut self, requests: &WriteRequests, kind: WriteKind) -> io::Result<()> {
+        match kind {
+            // Data records keep the records-only state of FSYNC-01.
+            WriteKind::UserRecords => debug_assert!(
+                requests
+                    .entries()
+                    .iter()
+                    .all(|entry| entry.get_opcode() == u32::from(opcode::Writev::CODE)),
+                "data records are writevs"
+            ),
+        }
+        #[cfg(test)]
+        if let Some(observed) = &mut self.observed_writes {
+            let pairs = requests.tags().iter().copied();
+            observed.push(pairs.zip(requests.expected().iter().copied()).collect());
+        }
+        if !self.batches_writes() {
+            let expected = requests.expected().iter().zip(requests.tags());
+            for (entry, (&expected, &tag)) in requests.entries().iter().zip(expected) {
+                submit_accounted(self, entry.clone(), tag, expected)?;
+            }
+            return Ok(());
+        }
         #[cfg(test)]
         if let Some(index) = self.fail_batch_write.take() {
-            // The write at `index` reports one byte less than requested: a short write.
+            // The request at `index` reports one byte less than requested: a short write.
+            let count = requests.entries().len();
             let mut short = [0_i32; READ_BATCH_BLOCKS];
-            short[..expected.len()].copy_from_slice(expected);
+            short[..count].copy_from_slice(requests.expected());
             short[index] += 1;
             return super::submit_batch_raw(
                 &mut self.exact.ring,
-                entries,
-                &short[..expected.len()],
+                requests.entries(),
+                &short[..count],
             );
         }
-        super::submit_batch_raw(&mut self.exact.ring, entries, expected)
+        super::submit_batch_raw(
+            &mut self.exact.ring,
+            requests.entries(),
+            requests.expected(),
+        )
     }
 
     /// Reads block `blocks[i]` into `buffers[i]` for every `i`, submitting all of them at once.
@@ -168,18 +195,6 @@ pub(super) fn submit_exact(
     if entry.get_opcode() != u32::from(opcode::Read::CODE) {
         backing_io.records_only = false;
     }
-    submit_accounted(backing_io, entry, user_data, expected_result)
-}
-
-/// Only the foreground data-record writer retains bytes for this path.
-/// Cleaner, checkpoint and metadata writes must use the invalidating path above.
-pub(crate) fn submit_user_record(
-    backing_io: &mut BackingIo,
-    entry: squeue::Entry,
-    user_data: u64,
-    expected_result: i32,
-) -> io::Result<()> {
-    assert_eq!(entry.get_opcode(), u32::from(opcode::Writev::CODE));
     submit_accounted(backing_io, entry, user_data, expected_result)
 }
 

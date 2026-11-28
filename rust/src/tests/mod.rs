@@ -623,6 +623,7 @@ mod reclaim;
 mod reclaim_crash;
 mod records_retry;
 mod seeded_dst;
+mod split_writes;
 mod stale_tail;
 mod volume_write;
 mod write_buffer;

@@ -11,6 +11,7 @@
 //! submits them together. The write is complete only when every request has completed in full.
 use crate::BLOCK_SIZE;
 use crate::backing::QueueLimits;
+use io_uring::{opcode, squeue, types};
 use std::ops::Range;
 
 /// Pages one bio holds: `BIO_MAX_VECS` in `include/linux/bio.h`. `block/fops.c` returns
@@ -77,13 +78,20 @@ impl WriteLimits {
         }
     }
 
+    /// A test backing with these limits on a regular file.
+    #[cfg(test)]
+    pub(crate) fn for_test(max_blocks: u32, chunk_blocks: u32) -> Self {
+        Self::from_queue(QueueLimits {
+            max_sectors_kb: max_blocks * 4,
+            max_segments: u32::MAX,
+            chunk_sectors: chunk_blocks * SECTORS_PER_BLOCK as u32,
+            start_sector: 0,
+        })
+    }
+
     /// The requests of a write of `blocks` consecutive blocks from `physical_block`, in order,
     /// as block ranges relative to the write's first block. Each holds at most `max_blocks`
     /// blocks and crosses no chunk boundary, unless a single block straddles one.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the next commit splits writes with it")
-    )]
     pub(crate) fn requests(
         self,
         physical_block: u64,
@@ -107,6 +115,76 @@ impl WriteLimits {
             start += length;
             Some(request)
         })
+    }
+}
+
+/// The requests of one batch: at most one ring of entries, each with its expected byte count and
+/// its first physical block as the tag.
+pub(crate) struct WriteRequests {
+    entries: [squeue::Entry; super::READ_BATCH_BLOCKS],
+    expected: [i32; super::READ_BATCH_BLOCKS],
+    tags: [u64; super::READ_BATCH_BLOCKS],
+    len: usize,
+}
+
+impl WriteRequests {
+    pub(crate) fn new() -> Self {
+        Self {
+            entries: std::array::from_fn(|_| opcode::Nop::new().build()),
+            expected: [0; super::READ_BATCH_BLOCKS],
+            tags: [0; super::READ_BATCH_BLOCKS],
+            len: 0,
+        }
+    }
+
+    /// Entries this batch can still take.
+    pub(crate) fn remaining(&self) -> usize {
+        super::READ_BATCH_BLOCKS - self.len
+    }
+
+    pub(crate) fn entries(&self) -> &[squeue::Entry] {
+        &self.entries[..self.len]
+    }
+
+    pub(crate) fn expected(&self) -> &[i32] {
+        &self.expected[..self.len]
+    }
+
+    pub(crate) fn tags(&self) -> &[u64] {
+        &self.tags[..self.len]
+    }
+
+    /// Adds one request that writes `bytes` from its first block `physical_block`.
+    pub(crate) fn push(&mut self, entry: squeue::Entry, bytes: usize, physical_block: u64) {
+        assert!(self.len < super::READ_BATCH_BLOCKS, "a batch fits the ring");
+        self.entries[self.len] = entry;
+        self.expected[self.len] = i32::try_from(bytes).expect("a request is below 2 GiB");
+        self.tags[self.len] = physical_block;
+        self.len += 1;
+    }
+
+    /// Adds the `writev` requests of `iovecs`, one 4 KiB block each, to consecutive blocks from
+    /// `physical_block`. The iovecs and their buffers must stay unchanged until the requests
+    /// complete. The caller checks the requests fit with `limits.requests(..).count()`.
+    pub(crate) fn push_vectored(
+        &mut self,
+        fd: types::Fd,
+        iovecs: &[libc::iovec],
+        physical_block: u32,
+        limits: WriteLimits,
+    ) {
+        debug_assert!(
+            iovecs.iter().all(|iovec| iovec.iov_len == BLOCK_SIZE),
+            "each iovec is one block"
+        );
+        for range in limits.requests(u64::from(physical_block), iovecs.len()) {
+            let first = u64::from(physical_block) + range.start as u64;
+            let pieces = &iovecs[range];
+            let write = opcode::Writev::new(fd, pieces.as_ptr(), pieces.len() as u32)
+                .offset(first * BLOCK_SIZE as u64)
+                .build();
+            self.push(write, pieces.len() * BLOCK_SIZE, first);
+        }
     }
 }
 
