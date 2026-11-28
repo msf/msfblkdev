@@ -1,0 +1,532 @@
+{
+  "result": "PASS",
+  "config": {
+    "client": "ycsb-rocksdb",
+    "workload": "a",
+    "filesystem": "xfs",
+    "size_gib": "8",
+    "backing": "None",
+    "backing_mib": "None",
+    "erase_backing_device": "False",
+    "min_logical_fill": "90",
+    "client_fill": "None",
+    "calibration_units": "None",
+    "stop": "{'minimum_multiple': 3.0, 'maximum_multiple': 10.0, 'tolerance': 0.05}",
+    "sample_seconds": "30.0",
+    "max_hours": "6.0",
+    "seed": "123",
+    "daemon": "/home/miguel/play/msfblkdev/rust/target/profiling/block-storage-ublk",
+    "blkctl": "/home/miguel/play/msfblkdev/rust/target/profiling/blkctl",
+    "daemon_args": "[]",
+    "ycsb_properties": "[]",
+    "perf": "True",
+    "perf_frequency": "499",
+    "keep_latency_csv": "False",
+    "daemon_cpus": "2,3",
+    "client_cpus": "0,1",
+    "sampler_cpus": "4-11",
+    "baseline_mount": "/mnt/bench/thin-integ",
+    "baseline_device": "/dev/benchi/thin",
+    "baseline_medium": "/dev/bench/integ",
+    "evidence": "/home/miguel/play/msfblkdev/evidence/aged-sqlite-matrix-1795858963124352499/runs/thin-integ-xfs__rocksdb-a__r1"
+  },
+  "facts": {
+    "backing_bytes": 9663676416,
+    "environment_start": {
+      "commit": "v2.6-0-g5a32d00",
+      "kernel": "7.0.0-44-generic",
+      "cpu": "AMD Ryzen AI 9 HX 370 w/ Radeon 890M",
+      "governors": [
+        "powersave"
+      ],
+      "boost": "0",
+      "loadavg": [
+        "2.05",
+        "3.08",
+        "3.31"
+      ],
+      "mem_available_kib": 49977248,
+      "daemon_cpus": "2,3",
+      "client_cpus": "0,1",
+      "sha256": {
+        "/home/miguel/play/msfblkdev/tools/build/go-ycsb-8633137/bin/go-ycsb": "bda2fc33c21a1483f443805616964d4083ec7906fb910ab98edc4b6f857d95f2",
+        "/home/miguel/play/msfblkdev/tools/build/rocksdb-9.11.2/build/tools/ldb": "1d485a5c420ce168ae102293789afd85777b46b004698f3ef5eb0aebac831f4e"
+      }
+    },
+    "records": 1048576,
+    "load_observation": {
+      "seconds": 197.751,
+      "threads": [],
+      "devices": {
+        "dm-25": {
+          "writes_per_second": 22023.4,
+          "write_mib_per_second": 115.3,
+          "write_await_ms": 1.072,
+          "flushes_per_second": 0.0,
+          "flush_await_ms": null,
+          "utilization": 0.4522,
+          "average_queue": 23.64
+        },
+        "dm-19": {
+          "writes_per_second": 23594.1,
+          "write_mib_per_second": 2323.6,
+          "write_await_ms": 0.008,
+          "flushes_per_second": 0.0,
+          "flush_await_ms": null,
+          "utilization": 0.1861,
+          "average_queue": 0.19
+        }
+      },
+      "pressure": {
+        "cpu_some": 0.0129,
+        "cpu_full": 0.0,
+        "io_some": 0.7827,
+        "io_full": 0.7544,
+        "memory_some": 0.0,
+        "memory_full": 0.0
+      }
+    },
+    "load": {
+      "records": 1048576,
+      "seconds": 191.6,
+      "device_write_bytes": 23913123840,
+      "backing_write_bytes": 481823985664,
+      "filesystem_used_bytes": 4492869632
+    },
+    "stop_reason": "steady",
+    "write_operation": "UPDATE",
+    "loadavg_end": [
+      "2.33",
+      "3.06",
+      "3.32"
+    ]
+  },
+  "gates": {
+    "no_read_only_remount": true,
+    "device_discards": true,
+    "consistency_aged": true,
+    "record_count_aged": true
+  },
+  "phases": [
+    {
+      "name": "calibration",
+      "operations": 20000,
+      "seconds": 2.187,
+      "operations_per_second": 9146.5,
+      "device_write_bytes": 189059072,
+      "backing_write_bytes": 4494684160,
+      "write_amplification": 23.774,
+      "latency": {
+        "READ": {
+          "count": 10048,
+          "max": 473,
+          "p50": 11,
+          "p99": 22,
+          "p999": 86,
+          "p9999": 388
+        },
+        "TOTAL": {
+          "count": 20000,
+          "max": 9105,
+          "p50": 28,
+          "p99": 392,
+          "p999": 911,
+          "p9999": 4308
+        },
+        "UPDATE": {
+          "count": 9952,
+          "max": 9105,
+          "p50": 147,
+          "p99": 637,
+          "p999": 1443,
+          "p9999": 9105
+        }
+      },
+      "discards": 4,
+      "daemon_cpu_seconds": null,
+      "client_cpu_seconds": 1.478,
+      "observation": {
+        "seconds": 2.705,
+        "threads": [],
+        "devices": {
+          "dm-25": {
+            "writes_per_second": 15077.1,
+            "write_mib_per_second": 66.7,
+            "write_await_ms": 0.528,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.3416,
+            "average_queue": 7.97
+          },
+          "dm-19": {
+            "writes_per_second": 16282.9,
+            "write_mib_per_second": 1584.5,
+            "write_await_ms": 0.008,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.1346,
+            "average_queue": 0.13
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0175,
+          "cpu_full": 0.0,
+          "io_some": 0.621,
+          "io_full": 0.5971,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    },
+    {
+      "name": "window-01",
+      "operations": 1022292,
+      "seconds": 136.324,
+      "operations_per_second": 7499.0,
+      "device_write_bytes": 20164440064,
+      "backing_write_bytes": 252757565440,
+      "write_amplification": 12.5348,
+      "latency": {
+        "UPDATE": {
+          "count": 511840,
+          "max": 57233,
+          "p50": 164,
+          "p99": 652,
+          "p999": 4035,
+          "p9999": 32704
+        },
+        "TOTAL": {
+          "count": 1022292,
+          "max": 57233,
+          "p50": 123,
+          "p99": 391,
+          "p999": 1171,
+          "p9999": 28227
+        },
+        "READ": {
+          "count": 510452,
+          "max": 4098,
+          "p50": 26,
+          "p99": 59,
+          "p999": 98,
+          "p9999": 300
+        }
+      },
+      "discards": 561,
+      "daemon_cpu_seconds": null,
+      "client_cpu_seconds": 93.987,
+      "observation": {
+        "seconds": 142.257,
+        "threads": [],
+        "devices": {
+          "dm-25": {
+            "writes_per_second": 15859.2,
+            "write_mib_per_second": 135.2,
+            "write_await_ms": 2.315,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.3672,
+            "average_queue": 36.79
+          },
+          "dm-19": {
+            "writes_per_second": 16403.3,
+            "write_mib_per_second": 1694.5,
+            "write_await_ms": 0.009,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.147,
+            "average_queue": 0.15
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0161,
+          "cpu_full": 0.0,
+          "io_some": 0.7092,
+          "io_full": 0.6723,
+          "memory_some": 0.0003,
+          "memory_full": 0.0003
+        }
+      }
+    },
+    {
+      "name": "window-02",
+      "operations": 489927,
+      "seconds": 65.186,
+      "operations_per_second": 7515.8,
+      "device_write_bytes": 10354708480,
+      "backing_write_bytes": 122383249408,
+      "write_amplification": 11.8191,
+      "latency": {
+        "TOTAL": {
+          "count": 489927,
+          "max": 49785,
+          "p50": 118,
+          "p99": 357,
+          "p999": 973,
+          "p9999": 26268
+        },
+        "UPDATE": {
+          "count": 244832,
+          "max": 49785,
+          "p50": 166,
+          "p99": 645,
+          "p999": 5336,
+          "p9999": 30504
+        },
+        "READ": {
+          "count": 245095,
+          "max": 4247,
+          "p50": 27,
+          "p99": 57,
+          "p999": 106,
+          "p9999": 280
+        }
+      },
+      "discards": 321,
+      "daemon_cpu_seconds": null,
+      "client_cpu_seconds": 46.685,
+      "observation": {
+        "seconds": 68.06,
+        "threads": [],
+        "devices": {
+          "dm-25": {
+            "writes_per_second": 16016.7,
+            "write_mib_per_second": 145.1,
+            "write_await_ms": 2.363,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.3676,
+            "average_queue": 37.94
+          },
+          "dm-19": {
+            "writes_per_second": 16444.2,
+            "write_mib_per_second": 1714.9,
+            "write_await_ms": 0.009,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.1474,
+            "average_queue": 0.15
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0087,
+          "cpu_full": 0.0,
+          "io_some": 0.8132,
+          "io_full": 0.7893,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    },
+    {
+      "name": "window-03",
+      "operations": 457232,
+      "seconds": 64.915,
+      "operations_per_second": 7043.6,
+      "device_write_bytes": 8382218240,
+      "backing_write_bytes": 111518269440,
+      "write_amplification": 13.3041,
+      "latency": {
+        "UPDATE": {
+          "count": 228396,
+          "max": 42510,
+          "p50": 174,
+          "p99": 657,
+          "p999": 3276,
+          "p9999": 29613
+        },
+        "TOTAL": {
+          "count": 457232,
+          "max": 42510,
+          "p50": 122,
+          "p99": 422,
+          "p999": 1013,
+          "p9999": 23910
+        },
+        "READ": {
+          "count": 228836,
+          "max": 4592,
+          "p50": 30,
+          "p99": 80,
+          "p999": 147,
+          "p9999": 478
+        }
+      },
+      "discards": 243,
+      "daemon_cpu_seconds": null,
+      "client_cpu_seconds": 46.371,
+      "observation": {
+        "seconds": 67.911,
+        "threads": [],
+        "devices": {
+          "dm-25": {
+            "writes_per_second": 14686.1,
+            "write_mib_per_second": 117.7,
+            "write_await_ms": 2.025,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.3358,
+            "average_queue": 29.8
+          },
+          "dm-19": {
+            "writes_per_second": 15250.0,
+            "write_mib_per_second": 1566.1,
+            "write_await_ms": 0.009,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.1355,
+            "average_queue": 0.14
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0089,
+          "cpu_full": 0.0,
+          "io_some": 0.7957,
+          "io_full": 0.7629,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    },
+    {
+      "name": "window-04",
+      "operations": 527133,
+      "seconds": 70.173,
+      "operations_per_second": 7511.9,
+      "device_write_bytes": 11346391040,
+      "backing_write_bytes": 131782422528,
+      "write_amplification": 11.6145,
+      "latency": {
+        "READ": {
+          "count": 264387,
+          "max": 3703,
+          "p50": 27,
+          "p99": 58,
+          "p999": 102,
+          "p9999": 827
+        },
+        "TOTAL": {
+          "count": 527133,
+          "max": 54095,
+          "p50": 73,
+          "p99": 355,
+          "p999": 912,
+          "p9999": 29240
+        },
+        "UPDATE": {
+          "count": 262746,
+          "max": 54095,
+          "p50": 166,
+          "p99": 644,
+          "p999": 4595,
+          "p9999": 31348
+        }
+      },
+      "discards": 353,
+      "daemon_cpu_seconds": null,
+      "client_cpu_seconds": 50.547,
+      "observation": {
+        "seconds": 73.532,
+        "threads": [],
+        "devices": {
+          "dm-25": {
+            "writes_per_second": 15957.8,
+            "write_mib_per_second": 147.2,
+            "write_await_ms": 2.546,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.3662,
+            "average_queue": 40.73
+          },
+          "dm-19": {
+            "writes_per_second": 16341.4,
+            "write_mib_per_second": 1709.1,
+            "write_await_ms": 0.009,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.1463,
+            "average_queue": 0.15
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0083,
+          "cpu_full": 0.0,
+          "io_some": 0.8353,
+          "io_full": 0.81,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    },
+    {
+      "name": "window-05",
+      "operations": 448958,
+      "seconds": 59.678,
+      "operations_per_second": 7523.0,
+      "device_write_bytes": 9872961536,
+      "backing_write_bytes": 112981311488,
+      "write_amplification": 11.4435,
+      "latency": {
+        "UPDATE": {
+          "count": 224517,
+          "max": 45585,
+          "p50": 165,
+          "p99": 644,
+          "p999": 5870,
+          "p9999": 31224
+        },
+        "TOTAL": {
+          "count": 448958,
+          "max": 45585,
+          "p50": 120,
+          "p99": 354,
+          "p999": 1004,
+          "p9999": 27858
+        },
+        "READ": {
+          "count": 224441,
+          "max": 2154,
+          "p50": 27,
+          "p99": 58,
+          "p999": 100,
+          "p9999": 776
+        }
+      },
+      "discards": 312,
+      "daemon_cpu_seconds": null,
+      "client_cpu_seconds": 43.08,
+      "observation": {
+        "seconds": 62.302,
+        "threads": [],
+        "devices": {
+          "dm-25": {
+            "writes_per_second": 16137.1,
+            "write_mib_per_second": 151.1,
+            "write_await_ms": 2.584,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.3698,
+            "average_queue": 41.8
+          },
+          "dm-19": {
+            "writes_per_second": 16496.6,
+            "write_mib_per_second": 1729.4,
+            "write_await_ms": 0.009,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.1481,
+            "average_queue": 0.15
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0084,
+          "cpu_full": 0.0,
+          "io_some": 0.8308,
+          "io_full": 0.8109,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    }
+  ]
+}
