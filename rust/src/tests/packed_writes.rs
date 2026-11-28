@@ -236,14 +236,13 @@ fn packed_record_recovers_all_mappings_after_a_partial_in_memory_update() -> io:
                 Some(boundary),
             )?;
             let mut reopened = open_live_with_options(&backing.0, options)?;
+            // The release fits one segment, so its three records are submitted together and
+            // all complete before the first record is committed: each boundary falls after
+            // every record write, and replay recovers all 700 pages.
             for page in 0..700 {
                 let mut bytes = [0; BLOCK_SIZE];
                 reopened.read_block(page * 336, &mut bytes)?;
-                let byte = if boundary == LOG_FSYNC_COMPLETE_FAILPOINT || page < 338 {
-                    (page % 251 + 1) as u8
-                } else {
-                    0
-                };
+                let byte = (page % 251 + 1) as u8;
                 assert_eq!(bytes, [byte; BLOCK_SIZE], "{boundary}, page {page}");
             }
             reopened.close()?;

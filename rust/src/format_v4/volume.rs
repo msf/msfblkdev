@@ -40,6 +40,8 @@ pub struct Volume {
     buffered_pages: usize,
     footer_scratch: AlignedBlock,
     release_iovecs: ReleaseIovecs,
+    /// Taken out while a grouped release runs; see `ReleaseGroup`.
+    release_group: Option<Box<write::ReleaseGroup>>,
     release_stats: ReleaseStats,
     records_epoch: Option<records_retry::Epoch>,
     pub(crate) checkpoint_after_bytes: u64,
@@ -156,6 +158,7 @@ pub(crate) fn open_with_io(
         buffered_pages: 0,
         footer_scratch: AlignedBlock([0; BLOCK_SIZE]),
         release_iovecs: ReleaseIovecs(Vec::with_capacity(crate::MAXIMUM_PAYLOAD_BLOCKS + 1)),
+        release_group: Some(Box::new(write::ReleaseGroup::new())),
         release_stats: ReleaseStats::default(),
         records_epoch: None,
         checkpoint_after_bytes: options.checkpoint_after_bytes,
@@ -259,15 +262,16 @@ pub(super) fn format_heap_fits(geometry: Geometry) -> io::Result<bool> {
             .total_bytes_for(u64::from(geometry.volume_blocks) * BLOCK_SIZE as u64))
 }
 
-/// Fixed per-volume scratch: staging batch, read and footer blocks, read-ahead, iovecs and the
-/// recovery touched-page bitmap.
+/// Fixed per-volume scratch: staging batch, read and footer blocks, read-ahead, iovecs, the
+/// grouped-release records and the recovery touched-page bitmap.
 fn fixed_scratch_bytes(geometry: Geometry, buffer_blocks: usize) -> u64 {
     let batch = storage::METADATA_BATCH_BLOCKS as u64 * BLOCK_SIZE as u64;
     let read_ahead = super::page_read::READ_AHEAD_PAGES as u64 * BLOCK_SIZE as u64;
     let iovecs = (crate::MAXIMUM_PAYLOAD_BLOCKS as u64 + 1) * size_of::<libc::iovec>() as u64;
     let touched = u64::from(geometry.page_count).div_ceil(64) * 8;
     let buffer_lbas = buffer_blocks as u64 * size_of::<u32>() as u64;
-    batch + 2 * BLOCK_SIZE as u64 + read_ahead + iovecs + touched + buffer_lbas
+    let release_group = write::ReleaseGroup::allocated_bytes();
+    batch + 2 * BLOCK_SIZE as u64 + read_ahead + iovecs + release_group + touched + buffer_lbas
 }
 
 impl Volume {

@@ -480,11 +480,41 @@ fn read_batch_raw(
             return Err(io::Error::other("io_uring submission queue is full"));
         }
     }
-    wait_batch(ring, blocks.len())
+    let expected = [BLOCK_SIZE as i32; accounted_io::READ_BATCH_BLOCKS];
+    wait_batch(ring, &expected[..blocks.len()])
 }
 
-/// Waits for the `count` reads `read_batch_raw` queued, with user data `0..count`.
-fn wait_batch(ring: &mut Option<IoUring>, count: usize) -> io::Result<()> {
+/// Submits `entries` with user data `0..entries.len()` and waits until every one has completed,
+/// so no operation can still use a buffer when this returns, unless the ring itself fails.
+/// Fails with the first error or short result after all completions arrive.
+fn submit_batch_raw(
+    ring: &mut Option<IoUring>,
+    entries: &[squeue::Entry],
+    expected: &[i32],
+) -> io::Result<()> {
+    assert!(
+        entries.len() == expected.len() && entries.len() <= accounted_io::READ_BATCH_BLOCKS,
+        "a batch has one expected result per entry and fits the ring"
+    );
+    let queue = ring
+        .as_mut()
+        .ok_or_else(|| io::Error::other("io_uring unavailable"))?;
+    for (index, entry) in (0_u64..).zip(entries) {
+        // SAFETY: the caller keeps every buffer and the file alive until this call returns, and
+        // this call waits for every queued operation.
+        if unsafe { queue.submission().push(&entry.clone().user_data(index)) }.is_err() {
+            // Nothing was submitted to the kernel yet, so dropping the queued entries is safe.
+            drop(ring.take());
+            return Err(io::Error::other("io_uring submission queue is full"));
+        }
+    }
+    wait_batch(ring, expected)
+}
+
+/// Waits for the operations a batch queued, with user data `0..expected.len()`; operation `i`
+/// must return `expected[i]`.
+fn wait_batch(ring: &mut Option<IoUring>, expected: &[i32]) -> io::Result<()> {
+    let count = expected.len();
     let mut seen = [false; accounted_io::READ_BATCH_BLOCKS];
     let mut completed = 0;
     let mut first_error = None;
@@ -514,7 +544,7 @@ fn wait_batch(ring: &mut Option<IoUring>, count: usize) -> io::Result<()> {
             completed += 1;
             let error = match completion.result() {
                 result if result < 0 => Some(io::Error::from_raw_os_error(-result)),
-                result if result != BLOCK_SIZE as i32 => {
+                result if result != expected[index] => {
                     Some(io::Error::other("short io_uring operation"))
                 }
                 _ => None,

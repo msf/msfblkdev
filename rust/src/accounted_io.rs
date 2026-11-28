@@ -55,6 +55,9 @@ pub(super) struct BackingIo {
     pub(super) metadata_short_write: Option<(u32, usize)>,
     #[cfg(test)]
     pub(super) metadata_short_read: Option<usize>,
+    /// The next `write_batch` reports this entry as a short write (tests only).
+    #[cfg(test)]
+    pub(super) fail_batch_write: Option<usize>,
 }
 
 impl BackingIo {
@@ -79,11 +82,46 @@ impl BackingIo {
             metadata_short_write: None,
             #[cfg(test)]
             metadata_short_read: None,
+            #[cfg(test)]
+            fail_batch_write: None,
         })
     }
 }
 
 impl BackingIo {
+    /// Whether `write_batch` may submit several writes at once: the I/O ledger and the test fault
+    /// seams count operations one by one, so with either attached writes go one at a time.
+    pub(crate) fn batches_writes(&self) -> bool {
+        self.accounting.is_none() && !self.exact.has_seams()
+    }
+
+    /// Submits user data-record writes together and waits for all of them. Operation `i` must
+    /// return `expected[i]`. Call only when `batches_writes` holds. Like `submit_user_record`,
+    /// it keeps the records-only state, because these are foreground records.
+    pub(crate) fn write_batch(
+        &mut self,
+        entries: &[squeue::Entry],
+        expected: &[i32],
+    ) -> io::Result<()> {
+        assert!(
+            self.batches_writes(),
+            "a write batch has no ledger or test seam"
+        );
+        #[cfg(test)]
+        if let Some(index) = self.fail_batch_write.take() {
+            // The write at `index` reports one byte less than requested: a short write.
+            let mut short = [0_i32; READ_BATCH_BLOCKS];
+            short[..expected.len()].copy_from_slice(expected);
+            short[index] += 1;
+            return super::submit_batch_raw(
+                &mut self.exact.ring,
+                entries,
+                &short[..expected.len()],
+            );
+        }
+        super::submit_batch_raw(&mut self.exact.ring, entries, expected)
+    }
+
     /// Reads block `blocks[i]` into `buffers[i]` for every `i`, submitting all of them at once.
     ///
     /// The I/O ledger and the test fault seams count operations one by one, so with either
