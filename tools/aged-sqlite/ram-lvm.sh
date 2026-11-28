@@ -5,7 +5,7 @@
 # filesystem, a thin pool or dm-integrity pays its own overhead from it:
 #
 #   bench/raw     RAW_MIB                     raw block-device backing for our daemon
-#   bench/xfs     RAW_MIB, XFS, discard       holds our daemon's backing file
+#   bench/xfs     RAW_MIB, XFS without rmapbt and reflink, discard: holds our daemon's backing file
 #   bench/ext4    RAW_MIB, ext4 -m 0, discard holds our daemon's backing file
 #   bench/pool    RAW_MIB thin pool: data RAW_MIB - META_MIB, metadata META_MIB, no spare
 #   bench/thin    THIN_MIB virtual, XFS, discard: the thin baseline
@@ -15,6 +15,9 @@
 #     benchi/pool    all of benchi: data = free - META_MIB, metadata META_MIB, no spare
 #     benchi/thin    THIN_MIB virtual, XFS, discard: the thin baseline with checksums
 #     benchi/thinfio THIN_MIB virtual, no filesystem: fio's checksummed thin baseline
+#
+# XFS gets rmapbt=0 and reflink=0: the backing file needs neither, and the reverse-mapping btree
+# costs block allocation time in the daemon's context (docs/results/2026-11-28-v2.4-backings).
 #
 # ext4 gets -m 0: the 5% of blocks reserved for root is a policy, not filesystem overhead, and
 # our backing file belongs to the benchmark user, who can't use them.
@@ -98,7 +101,7 @@ setup() {
   vgcreate "${VG}" "${DISK}" >/dev/null
   lvcreate --yes --wipesignatures y -L "${RAW_MIB}m" -n raw "${VG}" >/dev/null
   chown "${user}:" "$(readlink -f "/dev/${VG}/raw")"
-  make_filesystem_lv xfs mkfs.xfs -q -f
+  make_filesystem_lv xfs mkfs.xfs -q -f -m rmapbt=0,reflink=0
   make_filesystem_lv ext4 mkfs.ext4 -q -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0
   make_thin_stack "${VG}" "$((RAW_MIB - META_MIB))" thin
   setup_integrity_stack

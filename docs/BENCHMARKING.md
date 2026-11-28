@@ -1304,7 +1304,7 @@ benchmark's writes.
 | Variant | Stack under the client | Kind |
 |---|---|---|
 | `raw-lv` | our device on `bench/raw`, 9 GiB | filesystem and block |
-| `xfs-lv` | our device on a file filling XFS on `bench/xfs`, 9 GiB | filesystem and block |
+| `xfs-lv` | our device on a file filling XFS (`rmapbt=0,reflink=0`) on `bench/xfs`, 9 GiB | filesystem and block |
 | `ext4-lv` | our device on a file filling ext4 on `bench/ext4`, 9 GiB | filesystem and block |
 | `thin-xfs` | `bench/thin`, 8 GiB virtual, in a 9 GiB thin pool (64 MiB of metadata, no spare) | filesystem baseline |
 | `plain-xfs` | `bench/xfs` itself, XFS on a plain 9 GiB LV | filesystem baseline |
