@@ -32,6 +32,16 @@ Next steps: reproduce with a loop of open, then SIGTERM after a short random del
 device; capture `/proc/<pid>/task/*/stack` (needs root) or a `gdb` backtrace of every thread when it
 hangs.
 
+## BUG-PERF-2 Near a full log, background cleaning stops and every write cleans for itself
+
+Found 2026-11-28 in the v2.4–v2.7 aged fio runs. Status: open. Full report:
+[BUG-PERF-2-NEAR-FULL-CLEANING.md](BUG-PERF-2-NEAR-FULL-CLEANING.md).
+
+At 95% fill (the log about 86% live), v2.7 does 51.6k IOPS with a write p99.9 of 107 ms, and
+the writer does foreground cleaning 298,258 times in one run. Background cleaning can't start a
+victim below the victim floor, gets about 4% of the writer's time, and nothing throttles user
+writes. The report proposes one cleaner driven by one feedback controller.
+
 ## Not yet a bug: segments sit 8 KiB off device alignment
 
 Segments start at block 2, after the two descriptors, so they sit 8 KiB off natural device
