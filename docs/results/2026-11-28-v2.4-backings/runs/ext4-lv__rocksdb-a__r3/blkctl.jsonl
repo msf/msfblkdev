@@ -1,0 +1,4 @@
+{"phase": "load", "seconds": 0.048, "exit": 0, "blkctl": {"mapped": 1089943, "used": 1169757, "live": 1089943, "metadata": 4341, "dead": 75473, "free": 1107619, "sealed": 142, "pending_free": 0, "open": 2, "free_segments": 134}}
+{"phase": "calibration", "seconds": 0.062, "exit": 0, "blkctl": {"mapped": 1099969, "used": 1193217, "live": 1099969, "metadata": 4371, "dead": 88877, "free": 1084159, "sealed": 145, "pending_free": 0, "open": 2, "free_segments": 131}}
+{"phase": "window-01", "seconds": 0.045, "exit": 0, "blkctl": {"mapped": 1316926, "used": 1420647, "live": 1316926, "metadata": 5819, "dead": 97902, "free": 856729, "sealed": 172, "pending_free": 0, "open": 2, "free_segments": 104}}
+{"phase": "window-02", "seconds": 0.039, "exit": 0, "blkctl": {"mapped": 1313801, "used": 1433224, "live": 1313801, "metadata": 6051, "dead": 113372, "free": 844152, "sealed": 174, "pending_free": 0, "open": 2, "free_segments": 102}}

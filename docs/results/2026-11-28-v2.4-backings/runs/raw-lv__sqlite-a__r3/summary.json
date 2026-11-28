@@ -1,0 +1,1264 @@
+{
+  "result": "PASS",
+  "config": {
+    "client": "ycsb-sqlite",
+    "workload": "a",
+    "filesystem": "xfs",
+    "size_gib": "8",
+    "backing": "/dev/bench/raw",
+    "backing_mib": "None",
+    "erase_backing_device": "True",
+    "min_logical_fill": "90",
+    "client_fill": "None",
+    "calibration_units": "None",
+    "stop": "{'minimum_multiple': 3.0, 'maximum_multiple': 10.0, 'tolerance': 0.05}",
+    "sample_seconds": "30.0",
+    "max_hours": "6.0",
+    "seed": "123",
+    "daemon": "/home/miguel/play/msfblkdev/rust/target/profiling/block-storage-ublk",
+    "blkctl": "/home/miguel/play/msfblkdev/rust/target/profiling/blkctl",
+    "daemon_args": "[]",
+    "ycsb_properties": "[]",
+    "perf": "True",
+    "perf_frequency": "499",
+    "keep_latency_csv": "False",
+    "daemon_cpus": "2,3",
+    "client_cpus": "0,1",
+    "sampler_cpus": "4-11",
+    "baseline_mount": "None",
+    "baseline_device": "None",
+    "baseline_medium": "None",
+    "evidence": "/home/miguel/play/msfblkdev/evidence/aged-sqlite-matrix-1795831553508973672/runs/raw-lv__sqlite-a__r3"
+  },
+  "facts": {
+    "environment_start": {
+      "commit": "v2.5-0-g15cf817",
+      "kernel": "7.0.0-44-generic",
+      "cpu": "AMD Ryzen AI 9 HX 370 w/ Radeon 890M",
+      "governors": [
+        "powersave"
+      ],
+      "boost": "0",
+      "loadavg": [
+        "0.83",
+        "1.46",
+        "1.71"
+      ],
+      "mem_available_kib": 43486976,
+      "daemon_cpus": "2,3",
+      "client_cpus": "0,1",
+      "sha256": {
+        "/home/miguel/play/msfblkdev/tools/build/go-ycsb-8633137/bin/go-ycsb": "bda2fc33c21a1483f443805616964d4083ec7906fb910ab98edc4b6f857d95f2",
+        "/home/miguel/play/msfblkdev/tools/build/sqlite-3.51.3/build/sqlite3": "7ce0bbcb5955521a7d4bea075faf3059e0e0c5bcf62d10ac04bb521fd265631f",
+        "/home/miguel/play/msfblkdev/rust/target/profiling/block-storage-ublk": "e54fbe1eb3344f6532e0697b9ff3ca9d59edfea0f9e0cce33c7a5a9c42f18282",
+        "/home/miguel/play/msfblkdev/rust/target/profiling/blkctl": "79e92e878c02f72c38e80d6e778b51bd04b20a8881e24d16766942456bcc8272"
+      }
+    },
+    "format": {
+      "logical_mib": "8192.0",
+      "raw_mib": "9216.0",
+      "segment_mib": "32.0",
+      "segments": "287",
+      "reserve_segments": "4",
+      "min_logical_fill_percent": "90",
+      "expected_max_logical_fill_percent": "100"
+    },
+    "backing_bytes": 9663676416,
+    "records": 1572800,
+    "load_observation": {
+      "seconds": 102.807,
+      "threads": [
+        {
+          "tid": 274546,
+          "comm": "block-storage-u",
+          "on_cpu": 0.1231,
+          "runqueue": 0.001,
+          "off_cpu": 0.8758,
+          "voluntary_switches_per_second": 1878.2,
+          "involuntary_switches_per_second": 17.3
+        },
+        {
+          "tid": 274558,
+          "comm": "iou-wrk-274546",
+          "on_cpu": 0.0294,
+          "runqueue": 0.0001,
+          "off_cpu": 0.9705,
+          "voluntary_switches_per_second": 494.3,
+          "involuntary_switches_per_second": 1.9
+        },
+        {
+          "tid": 274643,
+          "comm": "iou-wrk-274537",
+          "on_cpu": 0.0222,
+          "runqueue": 0.0013,
+          "off_cpu": 0.9765,
+          "voluntary_switches_per_second": 132.3,
+          "involuntary_switches_per_second": 3.1
+        },
+        {
+          "tid": 274537,
+          "comm": "block-storage-c",
+          "on_cpu": 0.0186,
+          "runqueue": 0.0002,
+          "off_cpu": 0.9812,
+          "voluntary_switches_per_second": 271.4,
+          "involuntary_switches_per_second": 0.2
+        },
+        {
+          "tid": 274540,
+          "comm": "block-storage-u",
+          "on_cpu": 0.0037,
+          "runqueue": 0.0008,
+          "off_cpu": 0.9956,
+          "voluntary_switches_per_second": 947.9,
+          "involuntary_switches_per_second": 0.0
+        },
+        {
+          "tid": 274535,
+          "comm": "block-storage-u",
+          "on_cpu": 0.0,
+          "runqueue": 0.0,
+          "off_cpu": 1.0,
+          "voluntary_switches_per_second": 0.0,
+          "involuntary_switches_per_second": 0.0
+        },
+        {
+          "tid": 274539,
+          "comm": "iou-wrk-274535",
+          "on_cpu": 0.0,
+          "runqueue": 0.0,
+          "off_cpu": 1.0,
+          "voluntary_switches_per_second": 0.2,
+          "involuntary_switches_per_second": 0.0
+        }
+      ],
+      "devices": {
+        "ublkb0": {
+          "writes_per_second": 1545.0,
+          "write_mib_per_second": 129.2,
+          "write_await_ms": 0.669,
+          "flushes_per_second": 382.2,
+          "flush_await_ms": 0.137,
+          "utilization": 0.128,
+          "average_queue": 1.09
+        },
+        "dm-10": {
+          "writes_per_second": 784.1,
+          "write_mib_per_second": 209.3,
+          "write_await_ms": 0.051,
+          "flushes_per_second": 0.0,
+          "flush_await_ms": null,
+          "utilization": 0.0588,
+          "average_queue": 0.06
+        }
+      },
+      "pressure": {
+        "cpu_some": 0.0034,
+        "cpu_full": 0.0,
+        "io_some": 0.8569,
+        "io_full": 0.8343,
+        "memory_some": 0.0,
+        "memory_full": 0.0
+      }
+    },
+    "load": {
+      "records": 1572800,
+      "seconds": 102.605,
+      "device_write_bytes": 13931565056,
+      "backing_write_bytes": 22558318592,
+      "filesystem_used_bytes": 6723112960
+    },
+    "stop_reason": "steady",
+    "daemon_aging": {
+      "serve_config": {
+        "max_request_bytes": "131072",
+        "inflight_memory_bytes": "4194304",
+        "depth": "32",
+        "buffer_memory_bytes": "4194304",
+        "write_buffer_bytes": "4194304",
+        "heap_ppm": "10000",
+        "heap_bytes": "None",
+        "cleaner_bytes": "None",
+        "growth_capacity_bytes": "None",
+        "backing_discard": "HolePunch",
+        "idle_wait_us": "2000",
+        "max_maintenance_interval_ms": "100"
+      },
+      "mapping_stats.open": {
+        "mapping_foreground_hits": "0",
+        "mapping_foreground_misses": "0",
+        "mapping_foreground_hit_rate": "unavailable",
+        "mapping_recovery_hits": "0",
+        "mapping_recovery_misses": "0",
+        "mapping_recovery_hit_rate": "unavailable",
+        "mapping_clean_evictions": "0",
+        "mapping_victim_scans": "0",
+        "mapping_checkpoint_required": "0",
+        "mapping_pressure_checkpoints": "0",
+        "mapping_checkpoint_failures": "0",
+        "mapping_page_reads": "1",
+        "mapping_page_writes": "0",
+        "mapping_index_bytes_written": "0",
+        "mapping_tail_blocks_read": "678",
+        "mapping_recovery_passes": "1",
+        "mapping_resident_slots": "0",
+        "mapping_dirty_slots": "0",
+        "mapping_slot_capacity": "6242",
+        "mapping_cache_requested_bytes": "76646949",
+        "mapping_cache_allocated_bytes": "25390904",
+        "mapping_index_bytes": "25003",
+        "mapping_demand_read_ops": "0",
+        "mapping_prefetched_pages": "0",
+        "mapping_prefetch_hits": "0",
+        "mapping_prefetch_unused_evictions": "0",
+        "mapping_prefetch_rejected": "0"
+      },
+      "heap_budget.open": {
+        "heap_total_bytes": "85899345",
+        "heap_write_buffer_bytes": "4194304",
+        "heap_cleaner_bytes": "2797524",
+        "heap_cache_bytes": "25390904",
+        "heap_supporting_bytes": "863788",
+        "heap_allocated_bytes": "33246520"
+      },
+      "space.open": {
+        "volume_mib": "8192.0",
+        "live_mib": "0.0",
+        "backing_declared_mib": "9216.0",
+        "backing_provisioned_mib": "9216.0",
+        "backing_allocated_mib": "9216.0",
+        "metadata_mib": "0.0",
+        "log_used_mib": "0.0",
+        "log_free_mib": "9184.0",
+        "log_capacity_mib": "9184.0",
+        "log_used_percent": "0.0",
+        "allocated_per_live": "0.000",
+        "fill_factor": "0.000",
+        "garbage_ratio": "0.000",
+        "segment_mib": "32.0",
+        "segments": "287",
+        "free_segments": "285",
+        "pending_free_segments": "0",
+        "reserve_segments": "4"
+      },
+      "active_cleaner_stalled": {
+        "free_segments": "14"
+      },
+      "request_totals": {
+        "reads": "374",
+        "writes": "6632560",
+        "flushes": "3569514",
+        "other": "67016",
+        "read_sectors": "12368",
+        "write_sectors": "102610184",
+        "read_bytes": "6332416",
+        "write_bytes": "52536414208"
+      },
+      "release_stats": {
+        "records": "3577460",
+        "payloads": "12826227",
+        "payloads_per_record": "3.585",
+        "backing_over_payload": "1.279",
+        "footer_bytes": "14653276160",
+        "payload_bytes": "52536225792",
+        "full_releases": "1164",
+        "flush_releases": "3564842",
+        "pressure_releases": "0",
+        "histogram": "[599684,"
+      },
+      "mapping_stats.before_close": {
+        "mapping_foreground_hits": "25200037",
+        "mapping_foreground_misses": "6242",
+        "mapping_foreground_hit_rate": "0.999752",
+        "mapping_recovery_hits": "0",
+        "mapping_recovery_misses": "0",
+        "mapping_recovery_hit_rate": "unavailable",
+        "mapping_clean_evictions": "0",
+        "mapping_victim_scans": "0",
+        "mapping_checkpoint_required": "0",
+        "mapping_pressure_checkpoints": "208",
+        "mapping_checkpoint_failures": "0",
+        "mapping_page_reads": "1",
+        "mapping_page_writes": "6904738",
+        "mapping_index_bytes_written": "112455680",
+        "mapping_tail_blocks_read": "678",
+        "mapping_recovery_passes": "1",
+        "mapping_resident_slots": "6242",
+        "mapping_dirty_slots": "3203",
+        "mapping_slot_capacity": "6242",
+        "mapping_cache_requested_bytes": "76646949",
+        "mapping_cache_allocated_bytes": "25390904",
+        "mapping_index_bytes": "25003",
+        "mapping_demand_read_ops": "0",
+        "mapping_prefetched_pages": "0",
+        "mapping_prefetch_hits": "0",
+        "mapping_prefetch_unused_evictions": "0",
+        "mapping_prefetch_rejected": "0"
+      },
+      "maintenance": {
+        "maintenance_ticks": "123185",
+        "maintenance_due_ticks": "4055",
+        "maintenance_active_ticks": "57569",
+        "cleaner_wakeups": "87192",
+        "stale_timers": "20293",
+        "maintenance_runs": "123185",
+        "maintenance_worst_lateness_us": "7107",
+        "maintenance_total_lateness_us": "124744",
+        "growths_claimed": "0",
+        "last_step": "Some(Idle)"
+      },
+      "reclaim_stats": {
+        "reclaim_victims_selected": "3973",
+        "reclaim_windows_scanned": "110617",
+        "reclaim_scan_blocks_read": "36857802",
+        "reclaim_payloads_proposed": "11703946",
+        "reclaim_payloads_copied": "11701291",
+        "reclaim_payloads_stale": "2655",
+        "reclaim_proposals_rejected_source": "145",
+        "reclaim_snapshots_copied": "0",
+        "reclaim_snapshots_dirtied": "964811",
+        "reclaim_index_pages_dirtied": "135",
+        "reclaim_table_pages_dirtied": "0",
+        "reclaim_victims_pending": "0",
+        "reclaim_segments_released_without_scan": "4075",
+        "reclaim_segments_freed": "4075",
+        "reclaim_segments_freed_total": "4075",
+        "reclaim_barrier_publications": "5786",
+        "reclaim_discards_issued": "4075",
+        "reclaim_discards_failed": "0",
+        "reclaim_payloads_corrupt": "0",
+        "reclaim_pressure_steps": "0",
+        "reclaim_pressure_waits": "0",
+        "reclaim_enospc_all_live": "0",
+        "reclaim_select_calls": "12116",
+        "reclaim_active_stalls": "4",
+        "reclaim_active_pauses": "0"
+      },
+      "log_writes": {
+        "log_user_payload_blocks": "12826227",
+        "log_user_footer_blocks": "3577460",
+        "log_relocation_payload_blocks": "11701291",
+        "log_relocation_footer_blocks": "92707",
+        "log_metadata_blocks": "6999209",
+        "log_link_blocks": "4296",
+        "log_link_fsyncs": "4296"
+      },
+      "heap_budget": {
+        "heap_total_bytes": "85899345",
+        "heap_write_buffer_bytes": "4194304",
+        "heap_cleaner_bytes": "2797524",
+        "heap_cache_bytes": "25390904",
+        "heap_supporting_bytes": "863788",
+        "heap_allocated_bytes": "33246520"
+      },
+      "space.shutdown": {
+        "volume_mib": "8192.0",
+        "live_mib": "6384.9",
+        "backing_declared_mib": "9216.0",
+        "backing_provisioned_mib": "9216.0",
+        "backing_allocated_mib": "9216.0",
+        "metadata_mib": "19.1",
+        "log_used_mib": "7106.6",
+        "log_free_mib": "2077.4",
+        "log_capacity_mib": "9184.0",
+        "log_used_percent": "77.4",
+        "allocated_per_live": "1.443",
+        "fill_factor": "0.695",
+        "garbage_ratio": "0.099",
+        "segment_mib": "32.0",
+        "segments": "287",
+        "free_segments": "64",
+        "pending_free_segments": "0",
+        "reserve_segments": "4"
+      }
+    },
+    "daemon_restart": {
+      "serve_config": {
+        "max_request_bytes": "131072",
+        "inflight_memory_bytes": "4194304",
+        "depth": "32",
+        "buffer_memory_bytes": "4194304",
+        "write_buffer_bytes": "4194304",
+        "heap_ppm": "10000",
+        "heap_bytes": "None",
+        "cleaner_bytes": "None",
+        "growth_capacity_bytes": "None",
+        "backing_discard": "HolePunch",
+        "idle_wait_us": "2000",
+        "max_maintenance_interval_ms": "100"
+      },
+      "mapping_stats.open": {
+        "mapping_foreground_hits": "0",
+        "mapping_foreground_misses": "0",
+        "mapping_foreground_hit_rate": "unavailable",
+        "mapping_recovery_hits": "0",
+        "mapping_recovery_misses": "0",
+        "mapping_recovery_hit_rate": "unavailable",
+        "mapping_clean_evictions": "0",
+        "mapping_victim_scans": "0",
+        "mapping_checkpoint_required": "0",
+        "mapping_pressure_checkpoints": "0",
+        "mapping_checkpoint_failures": "0",
+        "mapping_page_reads": "4886",
+        "mapping_page_writes": "0",
+        "mapping_index_bytes_written": "0",
+        "mapping_tail_blocks_read": "678",
+        "mapping_recovery_passes": "1",
+        "mapping_resident_slots": "0",
+        "mapping_dirty_slots": "0",
+        "mapping_slot_capacity": "6242",
+        "mapping_cache_requested_bytes": "76646949",
+        "mapping_cache_allocated_bytes": "25390904",
+        "mapping_index_bytes": "25003",
+        "mapping_demand_read_ops": "0",
+        "mapping_prefetched_pages": "0",
+        "mapping_prefetch_hits": "0",
+        "mapping_prefetch_unused_evictions": "0",
+        "mapping_prefetch_rejected": "0"
+      },
+      "heap_budget.open": {
+        "heap_total_bytes": "85899345",
+        "heap_write_buffer_bytes": "4194304",
+        "heap_cleaner_bytes": "2797524",
+        "heap_cache_bytes": "25390904",
+        "heap_supporting_bytes": "863788",
+        "heap_allocated_bytes": "33246520"
+      },
+      "space.open": {
+        "volume_mib": "8192.0",
+        "live_mib": "6384.9",
+        "backing_declared_mib": "9216.0",
+        "backing_provisioned_mib": "9216.0",
+        "backing_allocated_mib": "9216.0",
+        "metadata_mib": "19.1",
+        "log_used_mib": "7119.2",
+        "log_free_mib": "2064.8",
+        "log_capacity_mib": "9184.0",
+        "log_used_percent": "77.5",
+        "allocated_per_live": "1.443",
+        "fill_factor": "0.695",
+        "garbage_ratio": "0.100",
+        "segment_mib": "32.0",
+        "segments": "287",
+        "free_segments": "64",
+        "pending_free_segments": "8",
+        "reserve_segments": "4"
+      },
+      "request_totals": {
+        "reads": "1593862",
+        "writes": "30",
+        "flushes": "14",
+        "other": "1",
+        "read_sectors": "12756560",
+        "write_sectors": "4360",
+        "read_bytes": "6531358720",
+        "write_bytes": "2232320"
+      },
+      "release_stats": {
+        "records": "11",
+        "payloads": "545",
+        "payloads_per_record": "49.545",
+        "backing_over_payload": "1.020",
+        "footer_bytes": "45056",
+        "payload_bytes": "2232320",
+        "full_releases": "0",
+        "flush_releases": "10",
+        "pressure_releases": "0",
+        "histogram": "[7,"
+      },
+      "mapping_stats.before_close": {
+        "mapping_foreground_hits": "1589823",
+        "mapping_foreground_misses": "4761",
+        "mapping_foreground_hit_rate": "0.997014",
+        "mapping_recovery_hits": "0",
+        "mapping_recovery_misses": "0",
+        "mapping_recovery_hit_rate": "unavailable",
+        "mapping_clean_evictions": "0",
+        "mapping_victim_scans": "0",
+        "mapping_checkpoint_required": "0",
+        "mapping_pressure_checkpoints": "0",
+        "mapping_checkpoint_failures": "0",
+        "mapping_page_reads": "9646",
+        "mapping_page_writes": "0",
+        "mapping_index_bytes_written": "8192",
+        "mapping_tail_blocks_read": "678",
+        "mapping_recovery_passes": "1",
+        "mapping_resident_slots": "4761",
+        "mapping_dirty_slots": "4",
+        "mapping_slot_capacity": "6242",
+        "mapping_cache_requested_bytes": "76646949",
+        "mapping_cache_allocated_bytes": "25390904",
+        "mapping_index_bytes": "25003",
+        "mapping_demand_read_ops": "4760",
+        "mapping_prefetched_pages": "0",
+        "mapping_prefetch_hits": "0",
+        "mapping_prefetch_unused_evictions": "0",
+        "mapping_prefetch_rejected": "0"
+      },
+      "maintenance": {
+        "maintenance_ticks": "331",
+        "maintenance_due_ticks": "286",
+        "maintenance_active_ticks": "0",
+        "cleaner_wakeups": "8",
+        "stale_timers": "9",
+        "maintenance_runs": "331",
+        "maintenance_worst_lateness_us": "69",
+        "maintenance_total_lateness_us": "3425",
+        "growths_claimed": "0",
+        "last_step": "Some(Idle)"
+      },
+      "reclaim_stats": {
+        "reclaim_victims_selected": "0",
+        "reclaim_windows_scanned": "0",
+        "reclaim_scan_blocks_read": "0",
+        "reclaim_payloads_proposed": "0",
+        "reclaim_payloads_copied": "0",
+        "reclaim_payloads_stale": "0",
+        "reclaim_proposals_rejected_source": "0",
+        "reclaim_snapshots_copied": "0",
+        "reclaim_snapshots_dirtied": "0",
+        "reclaim_index_pages_dirtied": "0",
+        "reclaim_table_pages_dirtied": "0",
+        "reclaim_victims_pending": "0",
+        "reclaim_segments_released_without_scan": "8",
+        "reclaim_segments_freed": "8",
+        "reclaim_segments_freed_total": "8",
+        "reclaim_barrier_publications": "2",
+        "reclaim_discards_issued": "8",
+        "reclaim_discards_failed": "0",
+        "reclaim_payloads_corrupt": "0",
+        "reclaim_pressure_steps": "0",
+        "reclaim_pressure_waits": "0",
+        "reclaim_enospc_all_live": "0",
+        "reclaim_select_calls": "331",
+        "reclaim_active_stalls": "0",
+        "reclaim_active_pauses": "0"
+      },
+      "log_writes": {
+        "log_user_payload_blocks": "545",
+        "log_user_footer_blocks": "11",
+        "log_relocation_payload_blocks": "0",
+        "log_relocation_footer_blocks": "0",
+        "log_metadata_blocks": "3",
+        "log_link_blocks": "0",
+        "log_link_fsyncs": "0"
+      },
+      "heap_budget": {
+        "heap_total_bytes": "85899345",
+        "heap_write_buffer_bytes": "4194304",
+        "heap_cleaner_bytes": "2797524",
+        "heap_cache_bytes": "25390904",
+        "heap_supporting_bytes": "863788",
+        "heap_allocated_bytes": "33246520"
+      },
+      "space.shutdown": {
+        "volume_mib": "8192.0",
+        "live_mib": "6384.9",
+        "backing_declared_mib": "9216.0",
+        "backing_provisioned_mib": "9216.0",
+        "backing_allocated_mib": "9216.0",
+        "metadata_mib": "19.1",
+        "log_used_mib": "6865.3",
+        "log_free_mib": "2318.7",
+        "log_capacity_mib": "9184.0",
+        "log_used_percent": "74.8",
+        "allocated_per_live": "1.443",
+        "fill_factor": "0.695",
+        "garbage_ratio": "0.067",
+        "segment_mib": "32.0",
+        "segments": "287",
+        "free_segments": "72",
+        "pending_free_segments": "0",
+        "reserve_segments": "4"
+      }
+    },
+    "write_operation": "UPDATE",
+    "loadavg_end": [
+      "1.77",
+      "1.71",
+      "1.68"
+    ]
+  },
+  "gates": {
+    "no_read_only_remount": true,
+    "device_discards": true,
+    "integrity_check_aged": true,
+    "record_count_aged": true,
+    "filesystem_check": true,
+    "blkctl_check": true,
+    "integrity_check_restart": true,
+    "record_count_restart": true
+  },
+  "phases": [
+    {
+      "name": "calibration",
+      "operations": 20000,
+      "seconds": 2.016,
+      "operations_per_second": 9919.4,
+      "device_write_bytes": 133419008,
+      "backing_write_bytes": 294240256,
+      "write_amplification": 2.2054,
+      "latency": {
+        "READ": {
+          "count": 10048,
+          "max": 902,
+          "p50": 30,
+          "p99": 69,
+          "p999": 311,
+          "p9999": 580
+        },
+        "TOTAL": {
+          "count": 20000,
+          "max": 11205,
+          "p50": 76,
+          "p99": 282,
+          "p999": 818,
+          "p9999": 9962
+        },
+        "UPDATE": {
+          "count": 9952,
+          "max": 11205,
+          "p50": 96,
+          "p99": 345,
+          "p999": 7797,
+          "p9999": 11205
+        }
+      },
+      "discards": 37,
+      "daemon_cpu_seconds": 0.73,
+      "client_cpu_seconds": 1.48,
+      "observation": {
+        "seconds": 2.256,
+        "threads": [
+          {
+            "tid": 274546,
+            "comm": "block-storage-u",
+            "on_cpu": 0.2563,
+            "runqueue": 0.0032,
+            "off_cpu": 0.7405,
+            "voluntary_switches_per_second": 17247.9,
+            "involuntary_switches_per_second": 121.0
+          },
+          {
+            "tid": 274558,
+            "comm": "iou-wrk-274546",
+            "on_cpu": 0.0353,
+            "runqueue": 0.0,
+            "off_cpu": 0.9647,
+            "voluntary_switches_per_second": 5651.6,
+            "involuntary_switches_per_second": 0.4
+          },
+          {
+            "tid": 274537,
+            "comm": "block-storage-c",
+            "on_cpu": 0.014,
+            "runqueue": 0.0001,
+            "off_cpu": 0.986,
+            "voluntary_switches_per_second": 153.8,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274643,
+            "comm": "iou-wrk-274537",
+            "on_cpu": 0.0134,
+            "runqueue": 0.0009,
+            "off_cpu": 0.9857,
+            "voluntary_switches_per_second": 75.8,
+            "involuntary_switches_per_second": 3.1
+          },
+          {
+            "tid": 274540,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0051,
+            "runqueue": 0.0,
+            "off_cpu": 0.9949,
+            "voluntary_switches_per_second": 947.6,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274535,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.0,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274539,
+            "comm": "iou-wrk-274535",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.0,
+            "involuntary_switches_per_second": 0.0
+          }
+        ],
+        "devices": {
+          "ublkb0": {
+            "writes_per_second": 13696.7,
+            "write_mib_per_second": 56.4,
+            "write_await_ms": 0.044,
+            "flushes_per_second": 5611.7,
+            "flush_await_ms": 0.043,
+            "utilization": 0.2912,
+            "average_queue": 0.85
+          },
+          "dm-10": {
+            "writes_per_second": 5918.5,
+            "write_mib_per_second": 123.4,
+            "write_await_ms": 0.004,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.0363,
+            "average_queue": 0.04
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0056,
+          "cpu_full": 0.0,
+          "io_some": 0.8521,
+          "io_full": 0.8068,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    },
+    {
+      "name": "window-01",
+      "operations": 1448621,
+      "seconds": 150.779,
+      "operations_per_second": 9607.6,
+      "device_write_bytes": 9498243072,
+      "backing_write_bytes": 28447240192,
+      "write_amplification": 2.995,
+      "latency": {
+        "UPDATE": {
+          "count": 724978,
+          "max": 21937,
+          "p50": 93,
+          "p99": 536,
+          "p999": 9154,
+          "p9999": 13906
+        },
+        "TOTAL": {
+          "count": 1448621,
+          "max": 21937,
+          "p50": 80,
+          "p99": 329,
+          "p999": 2062,
+          "p9999": 11925
+        },
+        "READ": {
+          "count": 723643,
+          "max": 1293,
+          "p50": 30,
+          "p99": 55,
+          "p999": 161,
+          "p9999": 369
+        }
+      },
+      "discards": 33,
+      "daemon_cpu_seconds": 61.26,
+      "client_cpu_seconds": 100.646,
+      "observation": {
+        "seconds": 158.668,
+        "threads": [
+          {
+            "tid": 274546,
+            "comm": "block-storage-u",
+            "on_cpu": 0.2896,
+            "runqueue": 0.0029,
+            "off_cpu": 0.7075,
+            "voluntary_switches_per_second": 16868.7,
+            "involuntary_switches_per_second": 115.2
+          },
+          {
+            "tid": 274558,
+            "comm": "iou-wrk-274546",
+            "on_cpu": 0.0388,
+            "runqueue": 0.0002,
+            "off_cpu": 0.961,
+            "voluntary_switches_per_second": 5527.6,
+            "involuntary_switches_per_second": 2.8
+          },
+          {
+            "tid": 274537,
+            "comm": "block-storage-c",
+            "on_cpu": 0.0268,
+            "runqueue": 0.0003,
+            "off_cpu": 0.9729,
+            "voluntary_switches_per_second": 282.5,
+            "involuntary_switches_per_second": 0.8
+          },
+          {
+            "tid": 274643,
+            "comm": "iou-wrk-274537",
+            "on_cpu": 0.026,
+            "runqueue": 0.0018,
+            "off_cpu": 0.9722,
+            "voluntary_switches_per_second": 137.1,
+            "involuntary_switches_per_second": 13.1
+          },
+          {
+            "tid": 274540,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0049,
+            "runqueue": 0.0016,
+            "off_cpu": 0.9935,
+            "voluntary_switches_per_second": 946.0,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274535,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.0,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274539,
+            "comm": "iou-wrk-274535",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.2,
+            "involuntary_switches_per_second": 0.0
+          }
+        ],
+        "devices": {
+          "ublkb0": {
+            "writes_per_second": 13732.4,
+            "write_mib_per_second": 57.1,
+            "write_await_ms": 0.057,
+            "flushes_per_second": 5472.8,
+            "flush_await_ms": 0.047,
+            "utilization": 0.3348,
+            "average_queue": 1.04
+          },
+          "dm-10": {
+            "writes_per_second": 5920.0,
+            "write_mib_per_second": 171.0,
+            "write_await_ms": 0.006,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.055,
+            "average_queue": 0.06
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0049,
+          "cpu_full": 0.0,
+          "io_some": 0.8566,
+          "io_full": 0.8277,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    },
+    {
+      "name": "window-02",
+      "operations": 1473853,
+      "seconds": 153.902,
+      "operations_per_second": 9576.6,
+      "device_write_bytes": 9640026112,
+      "backing_write_bytes": 29856591872,
+      "write_amplification": 3.0971,
+      "latency": {
+        "READ": {
+          "count": 738109,
+          "max": 3189,
+          "p50": 30,
+          "p99": 55,
+          "p999": 160,
+          "p9999": 372
+        },
+        "TOTAL": {
+          "count": 1473853,
+          "max": 23329,
+          "p50": 79,
+          "p99": 342,
+          "p999": 2204,
+          "p9999": 12159
+        },
+        "UPDATE": {
+          "count": 735744,
+          "max": 23329,
+          "p50": 93,
+          "p99": 541,
+          "p999": 9529,
+          "p9999": 14601
+        }
+      },
+      "discards": 68,
+      "daemon_cpu_seconds": 63.59,
+      "client_cpu_seconds": 101.746,
+      "observation": {
+        "seconds": 161.93,
+        "threads": [
+          {
+            "tid": 274546,
+            "comm": "block-storage-u",
+            "on_cpu": 0.2942,
+            "runqueue": 0.0031,
+            "off_cpu": 0.7026,
+            "voluntary_switches_per_second": 16772.1,
+            "involuntary_switches_per_second": 114.3
+          },
+          {
+            "tid": 274558,
+            "comm": "iou-wrk-274546",
+            "on_cpu": 0.0376,
+            "runqueue": 0.0001,
+            "off_cpu": 0.9623,
+            "voluntary_switches_per_second": 5494.8,
+            "involuntary_switches_per_second": 2.1
+          },
+          {
+            "tid": 274537,
+            "comm": "block-storage-c",
+            "on_cpu": 0.0282,
+            "runqueue": 0.0003,
+            "off_cpu": 0.9715,
+            "voluntary_switches_per_second": 298.4,
+            "involuntary_switches_per_second": 0.9
+          },
+          {
+            "tid": 274643,
+            "comm": "iou-wrk-274537",
+            "on_cpu": 0.0278,
+            "runqueue": 0.0018,
+            "off_cpu": 0.9704,
+            "voluntary_switches_per_second": 145.0,
+            "involuntary_switches_per_second": 13.0
+          },
+          {
+            "tid": 274540,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0049,
+            "runqueue": 0.0015,
+            "off_cpu": 0.9936,
+            "voluntary_switches_per_second": 946.1,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274535,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.0,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274539,
+            "comm": "iou-wrk-274535",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.2,
+            "involuntary_switches_per_second": 0.0
+          }
+        ],
+        "devices": {
+          "ublkb0": {
+            "writes_per_second": 13655.6,
+            "write_mib_per_second": 56.8,
+            "write_await_ms": 0.058,
+            "flushes_per_second": 5443.4,
+            "flush_await_ms": 0.047,
+            "utilization": 0.3402,
+            "average_queue": 1.05
+          },
+          "dm-10": {
+            "writes_per_second": 5935.2,
+            "write_mib_per_second": 175.8,
+            "write_await_ms": 0.007,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.0577,
+            "average_queue": 0.07
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0049,
+          "cpu_full": 0.0,
+          "io_some": 0.8602,
+          "io_full": 0.8307,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    },
+    {
+      "name": "window-03",
+      "operations": 1477469,
+      "seconds": 154.585,
+      "operations_per_second": 9557.6,
+      "device_write_bytes": 9671704576,
+      "backing_write_bytes": 29851271168,
+      "write_amplification": 3.0865,
+      "latency": {
+        "READ": {
+          "count": 739218,
+          "max": 1585,
+          "p50": 30,
+          "p99": 55,
+          "p999": 169,
+          "p9999": 372
+        },
+        "UPDATE": {
+          "count": 738251,
+          "max": 25001,
+          "p50": 93,
+          "p99": 538,
+          "p999": 9715,
+          "p9999": 14785
+        },
+        "TOTAL": {
+          "count": 1477469,
+          "max": 25001,
+          "p50": 79,
+          "p99": 338,
+          "p999": 2193,
+          "p9999": 12335
+        }
+      },
+      "discards": 0,
+      "daemon_cpu_seconds": 63.93,
+      "client_cpu_seconds": 102.156,
+      "observation": {
+        "seconds": 162.618,
+        "threads": [
+          {
+            "tid": 274546,
+            "comm": "block-storage-u",
+            "on_cpu": 0.2958,
+            "runqueue": 0.0031,
+            "off_cpu": 0.7011,
+            "voluntary_switches_per_second": 16738.0,
+            "involuntary_switches_per_second": 116.2
+          },
+          {
+            "tid": 274558,
+            "comm": "iou-wrk-274546",
+            "on_cpu": 0.0373,
+            "runqueue": 0.0001,
+            "off_cpu": 0.9625,
+            "voluntary_switches_per_second": 5487.9,
+            "involuntary_switches_per_second": 2.7
+          },
+          {
+            "tid": 274537,
+            "comm": "block-storage-c",
+            "on_cpu": 0.0277,
+            "runqueue": 0.0003,
+            "off_cpu": 0.972,
+            "voluntary_switches_per_second": 287.0,
+            "involuntary_switches_per_second": 1.0
+          },
+          {
+            "tid": 274643,
+            "comm": "iou-wrk-274537",
+            "on_cpu": 0.0275,
+            "runqueue": 0.0023,
+            "off_cpu": 0.9702,
+            "voluntary_switches_per_second": 139.5,
+            "involuntary_switches_per_second": 17.1
+          },
+          {
+            "tid": 274540,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0048,
+            "runqueue": 0.0021,
+            "off_cpu": 0.9931,
+            "voluntary_switches_per_second": 945.6,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274535,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.0,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274539,
+            "comm": "iou-wrk-274535",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.2,
+            "involuntary_switches_per_second": 0.0
+          }
+        ],
+        "devices": {
+          "ublkb0": {
+            "writes_per_second": 13644.0,
+            "write_mib_per_second": 56.7,
+            "write_await_ms": 0.061,
+            "flushes_per_second": 5437.2,
+            "flush_await_ms": 0.048,
+            "utilization": 0.3393,
+            "average_queue": 1.09
+          },
+          "dm-10": {
+            "writes_per_second": 5937.5,
+            "write_mib_per_second": 175.1,
+            "write_await_ms": 0.007,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.0581,
+            "average_queue": 0.07
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0048,
+          "cpu_full": 0.0,
+          "io_some": 0.8589,
+          "io_full": 0.8303,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    },
+    {
+      "name": "window-04",
+      "operations": 1476243,
+      "seconds": 155.586,
+      "operations_per_second": 9488.3,
+      "device_write_bytes": 9658687488,
+      "backing_write_bytes": 30060101632,
+      "write_amplification": 3.1122,
+      "latency": {
+        "READ": {
+          "count": 739263,
+          "max": 3410,
+          "p50": 30,
+          "p99": 56,
+          "p999": 165,
+          "p9999": 374
+        },
+        "TOTAL": {
+          "count": 1476243,
+          "max": 27850,
+          "p50": 79,
+          "p99": 355,
+          "p999": 2335,
+          "p9999": 12253
+        },
+        "UPDATE": {
+          "count": 736980,
+          "max": 27850,
+          "p50": 93,
+          "p99": 546,
+          "p999": 9720,
+          "p9999": 14682
+        }
+      },
+      "discards": 34,
+      "daemon_cpu_seconds": 64.82,
+      "client_cpu_seconds": 102.367,
+      "observation": {
+        "seconds": 163.673,
+        "threads": [
+          {
+            "tid": 274546,
+            "comm": "block-storage-u",
+            "on_cpu": 0.2981,
+            "runqueue": 0.003,
+            "off_cpu": 0.6988,
+            "voluntary_switches_per_second": 16613.4,
+            "involuntary_switches_per_second": 115.4
+          },
+          {
+            "tid": 274558,
+            "comm": "iou-wrk-274546",
+            "on_cpu": 0.0368,
+            "runqueue": 0.0001,
+            "off_cpu": 0.9631,
+            "voluntary_switches_per_second": 5446.4,
+            "involuntary_switches_per_second": 2.3
+          },
+          {
+            "tid": 274643,
+            "comm": "iou-wrk-274537",
+            "on_cpu": 0.0282,
+            "runqueue": 0.0025,
+            "off_cpu": 0.9694,
+            "voluntary_switches_per_second": 142.2,
+            "involuntary_switches_per_second": 19.9
+          },
+          {
+            "tid": 274537,
+            "comm": "block-storage-c",
+            "on_cpu": 0.0281,
+            "runqueue": 0.0004,
+            "off_cpu": 0.9715,
+            "voluntary_switches_per_second": 292.4,
+            "involuntary_switches_per_second": 0.8
+          },
+          {
+            "tid": 274540,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0048,
+            "runqueue": 0.0021,
+            "off_cpu": 0.9931,
+            "voluntary_switches_per_second": 945.6,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274535,
+            "comm": "block-storage-u",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.0,
+            "involuntary_switches_per_second": 0.0
+          },
+          {
+            "tid": 274539,
+            "comm": "iou-wrk-274535",
+            "on_cpu": 0.0,
+            "runqueue": 0.0,
+            "off_cpu": 1.0,
+            "voluntary_switches_per_second": 0.2,
+            "involuntary_switches_per_second": 0.0
+          }
+        ],
+        "devices": {
+          "ublkb0": {
+            "writes_per_second": 13532.6,
+            "write_mib_per_second": 56.3,
+            "write_await_ms": 0.063,
+            "flushes_per_second": 5398.3,
+            "flush_await_ms": 0.048,
+            "utilization": 0.343,
+            "average_queue": 1.11
+          },
+          "dm-10": {
+            "writes_per_second": 5906.0,
+            "write_mib_per_second": 175.1,
+            "write_await_ms": 0.007,
+            "flushes_per_second": 0.0,
+            "flush_await_ms": null,
+            "utilization": 0.0603,
+            "average_queue": 0.07
+          }
+        },
+        "pressure": {
+          "cpu_some": 0.0051,
+          "cpu_full": 0.0,
+          "io_some": 0.8597,
+          "io_full": 0.8304,
+          "memory_some": 0.0,
+          "memory_full": 0.0
+        }
+      }
+    }
+  ]
+}

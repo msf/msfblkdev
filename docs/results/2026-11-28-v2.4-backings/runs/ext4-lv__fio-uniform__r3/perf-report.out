@@ -1,0 +1,53 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 179K of event 'cpu/cycles/P'
+# Event count (approx.): 723590294093
+#
+# Overhead  Shared Object       Symbol                                                                                                                                                                                                               IPC   [IPC Coverage]
+# ........  ..................  ...................................................................................................................................................................................................................  ....................
+#
+    13.66%  block-storage-ublk  [.] xxhash_rust::xxh3::xxh3_stateful_consume_stripes                                                                                                                                                                 -      -            
+     9.84%  [kernel.kallsyms]   [k] __pi_memcpy                                                                                                                                                                                                      -      -            
+     5.84%  block-storage-ublk  [.] <block_storage::format_v4::mapping_page::MappingPageRecord>::validate                                                                                                                                            -      -            
+     4.92%  libc.so.6           [.] __memmove_avx512_unaligned_erms                                                                                                                                                                                  -      -            
+     4.26%  [brd]               [k] brd_rw_bvec                                                                                                                                                                                                      -      -            
+     2.35%  [kernel.kallsyms]   [k] native_queued_spin_lock_slowpath                                                                                                                                                                                 -      -            
+     2.26%  [kernel.kallsyms]   [k] kernel_init_pages                                                                                                                                                                                                -      -            
+     2.23%  [kernel.kallsyms]   [k] xas_load                                                                                                                                                                                                         -      -            
+     2.17%  block-storage-ublk  [.] xxhash_rust::xxh3::xxh3_stateful_update                                                                                                                                                                          -      -            
+     1.80%  block-storage-ublk  [.] <block_storage::format_v4::mapping_state::MappingState>::with_page::<usize, <block_storage::format_v4::volume::Volume>::install_record_mappings::{closure#1}>                                                    -      -            
+     1.78%  block-storage-ublk  [.] <hashbrown::map::HashMap<u32, u32, std::hash::random::RandomState>>::contains_key::<u32>                                                                                                                         -      -            
+     1.75%  [brd]               [k] brd_lookup_page                                                                                                                                                                                                  -      -            
+     1.41%  [kernel.kallsyms]   [k] mod_node_page_state                                                                                                                                                                                              -      -            
+     1.40%  [kernel.kallsyms]   [k] mb_find_order_for_block                                                                                                                                                                                          -      -            
+     1.29%  block-storage-ublk  [.] <block_storage::mapping_cache::MappingCache>::resolve                                                                                                                                                            -      -            
+     1.22%  [kernel.kallsyms]   [k] gup_fast_pte_range                                                                                                                                                                                               -      -            
+     1.16%  libc.so.6           [.] __memset_avx512_unaligned_erms                                                                                                                                                                                   -      -            
+     1.02%  block-storage-ublk  [.] <block_storage::format_v4::mapping_state::MappingState>::with_page::<u32, <block_storage::format_v4::volume::Volume>::current_physical::{closure#0}>                                                             -      -            
+     0.90%  [kernel.kallsyms]   [k] rmqueue_bulk                                                                                                                                                                                                     -      -            
+     0.79%  block-storage-ublk  [.] <block_storage::format_v4::volume::Volume>::install_record_mappings                                                                                                                                              -      -            
+     0.76%  [kernel.kallsyms]   [k] xas_store                                                                                                                                                                                                        -      -            
+     0.72%  block-storage-ublk  [.] block_storage::payload_checksum                                                                                                                                                                                  -      -            
+     0.70%  block-storage-ublk  [.] <block_storage::format_v4::log::Log>::append_snapshots                                                                                                                                                           -      -            
+     0.70%  [kernel.kallsyms]   [k] __rcu_read_lock                                                                                                                                                                                                  -      -            
+     0.69%  block-storage-ublk  [.] <xxhash_rust::xxh3::Xxh3>::digest_mid_sized                                                                                                                                                                      -      -            
+     0.67%  [kernel.kallsyms]   [k] iov_iter_extract_bvecs                                                                                                                                                                                           -      -            
+     0.65%  [kernel.kallsyms]   [k] __xa_cmpxchg                                                                                                                                                                                                     -      -            
+     0.62%  block-storage-ublk  [.] <block_storage::WriteBackBuffer>::get                                                                                                                                                                            -      -            
+     0.58%  [kernel.kallsyms]   [k] bio_set_pages_dirty                                                                                                                                                                                              -      -            
+     0.58%  block-storage-ublk  [.] <block_storage::format_v4::data_record::DataRecord>::validate                                                                                                                                                    -      -            
+     0.56%  [kernel.kallsyms]   [k] try_get_folio                                                                                                                                                                                                    -      -            
+     0.54%  block-storage-ublk  [.] <block_storage::format_v4::volume::Volume>::maintain_step                                                                                                                                                        -      -            
+     0.54%  [kernel.kallsyms]   [k] _find_next_zero_bit                                                                                                                                                                                              -      -            
+     0.53%  [kernel.kallsyms]   [k] rwsem_down_write_slowpath                                                                                                                                                                                        -      -            
+     0.53%  [kernel.kallsyms]   [k] gup_fast                                                                                                                                                                                                         -      -            
+     0.51%  [kernel.kallsyms]   [k] mb_find_extent                                                                                                                                                                                                   -      -            
+     0.50%  block-storage-ublk  [.] <block_storage::format_v4::reclaim::scanner::Scanner>::scan_window                                                                                                                                               -      -            
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#
