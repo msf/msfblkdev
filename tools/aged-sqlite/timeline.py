@@ -32,6 +32,7 @@ class Series:
     label: str
     color: str
     points: list[tuple[float, float]]
+    dash: str = ""  # SVG stroke-dasharray; empty for a solid line
 
 
 def aging_phases(run_dir: Path) -> list[str]:
@@ -102,16 +103,20 @@ def axis_number(value: float) -> str:
     return f"{value:,.0f}" if value >= 100 else f"{value:.1f}"
 
 
-def line_chart(title: str, unit: str, series: list[Series], x_unit: str = "min") -> str:
+def line_chart(title: str, unit: str, series: list[Series], x_unit: str = "min",
+               x_ticks: list[float] | None = None) -> str:
+    """Lines over a time axis (x_unit "min"), a phase axis, or the given x_ticks."""
     points = [p for s in series for p in s.points]
     if not points:
         return ""
-    x_max = max(x for x, _ in points) or 1
+    x_min = min(x_ticks) if x_ticks else 0
+    x_max = (max(x_ticks) if x_ticks else max(x for x, _ in points)) or 1
+    x_span = (x_max - x_min) or 1
     y_max = max(y for _, y in points) * 1.1 or 1
     plot_w, plot_h = WIDTH - LEFT - RIGHT, HEIGHT - TOP - BOTTOM
 
     def xy(x: float, y: float) -> str:
-        return f"{LEFT + plot_w * x / x_max:.1f},{TOP + plot_h * (1 - y / y_max):.1f}"
+        return f"{LEFT + plot_w * (x - x_min) / x_span:.1f},{TOP + plot_h * (1 - y / y_max):.1f}"
 
     parts = [f'<svg viewBox="0 0 {WIDTH} {HEIGHT}" role="img" aria-label="{html.escape(title)}">',
              f'<text x="{LEFT}" y="16" class="title">{html.escape(title)} ({html.escape(unit)})</text>']
@@ -121,9 +126,10 @@ def line_chart(title: str, unit: str, series: list[Series], x_unit: str = "min")
                      f'<text x="{LEFT - 5}" y="{y + 4:.1f}" class="tick" text-anchor="end">'
                      f'{axis_number(y_max * tick / 4)}</text>')
     # Phase axes (x_unit names phases) get one tick per phase; time axes get five.
-    x_ticks = range(int(x_max) + 1) if x_unit != "min" else [x_max * tick / 4 for tick in range(5)]
+    if not x_ticks:
+        x_ticks = range(int(x_max) + 1) if x_unit != "min" else [x_max * tick / 4 for tick in range(5)]
     for value in x_ticks:
-        x = LEFT + plot_w * value / x_max
+        x = LEFT + plot_w * (value - x_min) / x_span
         parts.append(f'<text x="{x:.1f}" y="{HEIGHT - 12}" class="tick" text-anchor="middle">'
                      f'{axis_number(value) if x_unit == "min" else value}</text>')
     parts.append(f'<text x="{WIDTH - RIGHT}" y="{HEIGHT - 1}" class="tick" text-anchor="end">{x_unit}</text>')
@@ -131,8 +137,9 @@ def line_chart(title: str, unit: str, series: list[Series], x_unit: str = "min")
         if len(line.points) < 2:
             continue
         path = " ".join(xy(x, y) for x, y in line.points)
+        dash = f' stroke-dasharray="{line.dash}"' if line.dash else ""
         parts.append(f'<polyline points="{path}" fill="none" stroke="{line.color}" stroke-width="1.4" '
-                     f'stroke-opacity="0.8"><title>{html.escape(line.label)}</title></polyline>')
+                     f'stroke-opacity="0.8"{dash}><title>{html.escape(line.label)}</title></polyline>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -144,8 +151,9 @@ def blkctl_snapshots(run_dir: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def run_lines(run: dict, color: str, client: str) -> tuple[Series, Series, Series, Series]:
-    run_dir, label = run["dir"], run["name"]
+def run_lines(run: dict, client: str) -> tuple[Series, Series, Series, Series]:
+    """One run's four lines. `run` has dir, label, color, dash and write_operation."""
+    run_dir, label, color, dash = run["dir"], run["label"], run["color"], run.get("dash", "")
     if client == "fio":
         rates, latencies = bucketed(iostat_seconds(run_dir))
     else:
@@ -153,13 +161,13 @@ def run_lines(run: dict, color: str, client: str) -> tuple[Series, Series, Serie
     snapshots = [s for s in blkctl_snapshots(run_dir) if s.get("blkctl")]
     dead = [(i, s["blkctl"]["dead"] * BLOCK_BYTES / MIB) for i, s in enumerate(snapshots)]
     free = [(i, s["blkctl"]["free"] * BLOCK_BYTES / MIB) for i, s in enumerate(snapshots)]
-    return (Series(label, color, rates), Series(label, color, latencies),
-            Series(label, color, dead), Series(label, color, free))
+    return (Series(label, color, rates, dash), Series(label, color, latencies, dash),
+            Series(label, color, dead, dash), Series(label, color, free, dash))
 
 
-def section(runs: list[dict], color_of: dict[str, str], client: str) -> str:
-    """Charts for one benchmark: one line per run, colored by variant."""
-    lines = [run_lines(run, color_of[run["variant"]], client) for run in runs]
+def section(runs: list[dict], client: str) -> str:
+    """Charts for one benchmark: one line per run; the caller picks its color and dash."""
+    lines = [run_lines(run, client) for run in runs]
     if client == "fio":
         titles = ("Device writes/s over time, ublkb0 (iostat)", "writes/s",
                   "Mean device write latency over time (iostat w_await)", "µs")
@@ -178,10 +186,10 @@ def section(runs: list[dict], color_of: dict[str, str], client: str) -> str:
 
 
 def blkctl_links(run: dict) -> str:
-    base = f'runs/{run["name"]}'
+    base = run["href"]
     phases = [path.stem for path in sorted((run["dir"] / "blkctl").glob("*.txt"))]
     order = {name: i for i, name in enumerate(["load", "calibration"])}
     phases.sort(key=lambda name: (order.get(name, 2), name))
     snapshots = " · ".join(f'<a href="{base}/blkctl/{p}.txt">{p}</a>' for p in phases)
     final = f'<a href="{base}/blkctl-info-final.out">info --segments</a>'
-    return f"<tr><th>{html.escape(run['name'])}</th><td>{snapshots}</td><td>{final}</td></tr>"
+    return f"<tr><th>{html.escape(run['label'])}</th><td>{snapshots}</td><td>{final}</td></tr>"

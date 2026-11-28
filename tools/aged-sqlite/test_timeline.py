@@ -50,6 +50,12 @@ class TimelineTest(unittest.TestCase):
                                                timeline.Series("b", "#111", [(0, 1)])])
         self.assertEqual(chart.count("<polyline"), 1)
 
+    def test_dashed_series_and_explicit_x_ticks(self):
+        chart = timeline.line_chart("t", "u", [timeline.Series("a", "#000", [(80, 1), (100, 2)], "6 3")],
+                                    "fill %", [80, 90, 100])
+        self.assertIn('stroke-dasharray="6 3"', chart)
+        self.assertIn(f'points="{timeline.LEFT:.1f},', chart)  # the first tick is the left edge
+
 
 if __name__ == "__main__":
     unittest.main()
