@@ -239,6 +239,8 @@ struct ServeConfig {
     inflight_memory_bytes: u64,
     write_buffer_bytes: u64,
     mapping_cache_bytes: Option<u64>,
+    /// Log bytes after which a checkpoint publishes; None keeps the engine default.
+    checkpoint_after_bytes: Option<u64>,
     /// Heap budget as parts per million of the logical volume (ADR-08 default 1%).
     heap_ppm: u32,
     /// Replaces the proportional heap total.
@@ -261,6 +263,7 @@ impl Default for ServeConfig {
             inflight_memory_bytes: DEFAULT_INFLIGHT_MEMORY_BYTES,
             write_buffer_bytes: msfblk::DEFAULT_FORMAT_WRITE_BUFFER_BYTES,
             mapping_cache_bytes: None,
+            checkpoint_after_bytes: None,
             heap_ppm: msfblk::DEFAULT_HEAP_PROPORTION_PPM,
             heap_bytes: None,
             cleaner_bytes: None,
@@ -326,7 +329,9 @@ impl ServeConfig {
             },
             growth_capacity_bytes: self.growth_capacity_bytes,
             backing_discard: self.backing_discard,
-            ..msfblk::VolumeOpenOptions::default()
+            checkpoint_after_bytes: self
+                .checkpoint_after_bytes
+                .unwrap_or(msfblk::VolumeOpenOptions::default().checkpoint_after_bytes),
         }
     }
 
@@ -364,7 +369,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> io::Result<CliCommand
         io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
-                "usage: {} serve <backing> <device-id> [--max-request-bytes N] [--inflight-memory-bytes N] [--write-buffer-bytes N] [--mapping-cache-bytes N] [--heap-ppm N] [--heap-bytes N] [--cleaner-bytes N] [--growth-capacity-bytes N] [--backing-discard off|punch] [--idle-wait-us N] [--max-maintenance-interval-ms N] | delete <device-id> | format <new-regular-file> --size-mib N --prealloc-mib N [--min-logical-fill-factor PERCENT] | format <block-device> --size-mib N --block-device [--min-logical-fill-factor PERCENT]",
+                "usage: {} serve <backing> <device-id> [--max-request-bytes N] [--inflight-memory-bytes N] [--write-buffer-bytes N] [--mapping-cache-bytes N] [--checkpoint-after-bytes N] [--heap-ppm N] [--heap-bytes N] [--cleaner-bytes N] [--growth-capacity-bytes N] [--backing-discard off|punch] [--idle-wait-us N] [--max-maintenance-interval-ms N] | delete <device-id> | format <new-regular-file> --size-mib N --prealloc-mib N [--min-logical-fill-factor PERCENT] | format <block-device> --size-mib N --block-device [--min-logical-fill-factor PERCENT]",
                 PathBuf::from(&program).display()
             ),
         )
@@ -493,6 +498,9 @@ fn parse_serve_config(
             }
             Some("--mapping-cache-bytes") => {
                 config.mapping_cache_bytes = Some(parse_bytes(&value)?);
+            }
+            Some("--checkpoint-after-bytes") => {
+                config.checkpoint_after_bytes = Some(parse_bytes(&value)?);
             }
             Some("--heap-ppm") => {
                 config.heap_ppm = u32::try_from(parse_bytes(&value)?).map_err(|_| usage())?;
@@ -1002,7 +1010,7 @@ impl<'c> Maintenance<'c> {
         let stats = volume.reclaim_stats();
         let writes = volume.log_writes();
         log_info!(
-            "event=reclaim_sample elapsed_ms={} free_segments={} active={} user_blocks={} relocation_blocks={} metadata_blocks={} segments_freed={} publications={} pressure_steps={} pressure_waits={} active_ticks={}",
+            "event=reclaim_sample elapsed_ms={} free_segments={} active={} user_blocks={} relocation_blocks={} metadata_blocks={} segments_freed={} publications={} pressure_steps={} pressure_waits={} throttle_steps={} throttle_waits={} active_ticks={}",
             now.saturating_duration_since(self.started).as_millis(),
             volume.free_segments(),
             u8::from(volume.active_cleaner()),
@@ -1013,6 +1021,8 @@ impl<'c> Maintenance<'c> {
             stats.barrier_publications,
             stats.pressure_steps,
             stats.pressure_waits,
+            stats.throttle_steps,
+            stats.throttle_waits,
             self.active_ticks,
         );
     }
@@ -1031,7 +1041,7 @@ impl<'c> Maintenance<'c> {
         let work_pending = volume.maintenance_ready()
             || !matches!(
                 self.last_step,
-                Some(MaintenanceStep::Idle | MaintenanceStep::Waiting | MaintenanceStep::Paced)
+                Some(MaintenanceStep::Idle | MaintenanceStep::Waiting)
             );
         let wait = if work_pending || !self.scheduler.idle(now) {
             self.scheduler.wait_hint(now)
@@ -1121,9 +1131,9 @@ impl<'c> Maintenance<'c> {
             (false, true) => self.active_ticks += 1,
             (false, false) => self.due_ticks += 1,
         }
-        // Active cleaning is paced to the writes; in an idle gap there are no writes to pace
-        // against, so idle maintenance applies whatever the cleaner has read.
-        let mode = if active && !idle {
+        // Once on, the active cleaner runs without stopping until free space reaches its stop
+        // threshold, in idle gaps too: idle cleaning keeps the reserve and could start no victim.
+        let mode = if active {
             SelectionMode::Active
         } else {
             SelectionMode::Idle

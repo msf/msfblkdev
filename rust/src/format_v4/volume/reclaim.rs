@@ -11,7 +11,7 @@ use crate::format_v4::{
         Entry, MetadataKind, ProposalBuffer, ReclaimStats,
         active::ActiveProgress,
         cleaner::{CleanerHandle, Command, DISCARD_SLOTS, Event},
-        pace::{ActivePace, Ramp},
+        debt::{CleaningDebt, Ramp},
         scanner::ScanCursor,
         scheduler::ActiveWatermarks,
         select::{Selection, SelectionMode, copy_overhead_blocks, select},
@@ -23,8 +23,13 @@ use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, RawFd};
 use std::time::Duration;
 
-/// How long a write under pressure waits for one cleaner window before it fails.
+/// How long a write under pressure, or held back by the active cleaner's debt, waits for one
+/// cleaner window before it fails.
 const PRESSURE_WAIT: Duration = Duration::from_secs(60);
+
+/// Extra steps a held-back write may run beyond two per window of one victim: a selection, the
+/// publications that free the previous victims and a few waits for the cleaner.
+const THROTTLE_EXTRA_STEPS: u32 = 8;
 
 /// What one maintenance step did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,8 +42,6 @@ pub enum MaintenanceStep {
     Published { freed: u32 },
     /// The cleaner holds the only work there is; nothing changes until its event arrives.
     Waiting,
-    /// The active cleaner holds a scanned window back until more user writes earn its copies.
-    Paced,
     /// Nothing to do: no pending release, no proposals and no eligible victim.
     Idle,
 }
@@ -88,10 +91,12 @@ pub(crate) struct Reclaim {
     discard_disabled: bool,
     pub(super) discards_in_flight: usize,
     active: ActiveProgress,
-    pace: ActivePace,
-    /// Whether active copies wait for user writes to earn them. Tests of other active behavior
-    /// turn it off, because they drive the cleaner without writes.
-    paced: bool,
+    debt: CleaningDebt,
+    /// Whether writes wait for the active cleaner's debt. Tests that build a full log with
+    /// writes turn it off, so that the writes leave the log as they wrote it.
+    throttle: bool,
+    /// Whether victims are freed in batches. Tests of the one-victim cost turn it off.
+    batched: bool,
 }
 
 impl Reclaim {
@@ -124,8 +129,9 @@ impl Reclaim {
             discard_disabled: false,
             discards_in_flight: 0,
             active: ActiveProgress::default(),
-            pace: ActivePace::default(),
-            paced: true,
+            debt: CleaningDebt::default(),
+            throttle: true,
+            batched: true,
         })
     }
 
@@ -157,18 +163,24 @@ impl Volume {
     }
 
     /// Runs one bounded maintenance step without blocking. Under `Pressure` the writer
-    /// prefers the emptiest victim and may spend the reserve; `Idle` prefers old, mostly dead
-    /// segments; `Active` prefers the emptiest victim, keeps the reserve, checks its progress
-    /// (see `active_cleaner`) and applies copies only as fast as the user writes earn them,
-    /// returning `Paced` while a window waits. A publication that won't fit returns `ENOSPC` before writing. A
-    /// backing `ENOSPC` fails the volume.
+    /// prefers the emptiest victim; `Idle` prefers old, mostly dead segments and keeps the
+    /// reserve; `Active` prefers the emptiest victim and checks its progress (see
+    /// `active_cleaner`). Pressure and active victims may spend the reserve: it holds one
+    /// victim's copies and publications, and only one victim is cleaned at a time. Every copy,
+    /// in any mode, pays back the active cleaner's debt (see `throttle_write`). A publication
+    /// that won't fit returns `ENOSPC` before writing. A backing `ENOSPC` fails the volume.
     pub fn maintain(&mut self, mode: SelectionMode) -> io::Result<MaintenanceStep> {
         self.check_operational()?;
-        if mode == SelectionMode::Active {
-            return self.maintain_active();
-        }
-        let result = self.maintain_step(mode);
-        self.finish_maintenance(result)
+        let copies = self.copy_blocks();
+        let step = if mode == SelectionMode::Active {
+            self.maintain_active()
+        } else {
+            let result = self.maintain_step(mode);
+            self.finish_maintenance(result)
+        };
+        let window = u64::from(CleanerShape::window_blocks(self.log.geometry));
+        self.reclaim.debt.repay(self.copy_blocks() - copies, window);
+        step
     }
 
     /// One active step inside the progress check. Between victims, a full window gets its
@@ -188,7 +200,7 @@ impl Volume {
             .active
             .follow_latch(self.log.segments.active_starts())
         {
-            self.reclaim.pace.reset(user_blocks);
+            self.reclaim.debt.reset();
         }
         if self.reclaim.active.window_full()
             && self.between_victims()
@@ -204,19 +216,10 @@ impl Volume {
             );
             return Ok(MaintenanceStep::Idle);
         }
-        if !self.pace_allows_copies(user_blocks) {
-            // Keep the cleaner reading ahead; only the copies wait for the writes.
-            let dispatched = self.dispatch_scan();
-            self.latch(dispatched)?;
-            self.reclaim.stats.active_paced += 1;
-            return Ok(MaintenanceStep::Paced);
-        }
         self.reclaim.active.begin_step(freed);
         let appended = self.log.writes.appended_blocks();
-        let copies = self.copy_blocks();
         let victims = self.reclaim.stats.victims_selected;
         let result = self.maintain_step(SelectionMode::Active);
-        self.reclaim.pace.debit(self.copy_blocks() - copies);
         self.reclaim.active.record_step(
             self.log.writes.appended_blocks() - appended,
             self.reclaim.stats.victims_selected > victims,
@@ -234,25 +237,68 @@ impl Volume {
         self.finish_maintenance(result)
     }
 
-    /// Earns copy credit for the user writes since the last active step, and says whether a
-    /// queued window may be applied. Only copies are paced: selections, reads and freeing
-    /// publications always run, because they are what makes space.
-    fn pace_allows_copies(&mut self, user_blocks: u64) -> bool {
+    /// Holds a write that is about to take a new block while the active cleaner owes more than
+    /// one window of copies. The write first adds its own debt: the copies that keep free space
+    /// level for one user block, raised by the ramp as free space falls toward the victim floor.
+    /// While the debt exceeds one window, the writer runs active steps and waits for the
+    /// cleaner's reads, so user writes slow down to the rate the cleaner sustains.
+    ///
+    /// The hold ends when the debt is within one window, when the active cleaner turns off or
+    /// pauses, when a step finds nothing to do, or when a publication does not fit. The write
+    /// then goes on, and admission decides whether it fits. Without the active cleaner nothing
+    /// is held.
+    pub(super) fn throttle_write(&mut self) -> io::Result<()> {
+        if !self.reclaim.throttle || !self.active_cleaner() {
+            return Ok(());
+        }
         let geometry = self.log.geometry;
-        let floor = self.victim_floor();
-        let start = ActiveWatermarks::new(geometry, floor).start();
-        let ramp = Ramp::new(start, floor, self.log.segments.allocatable_count());
-        let window_blocks = crate::format_v4::budget::CleanerShape::window_blocks(geometry);
-        self.reclaim
-            .pace
-            .accrue(user_blocks, ramp, u64::from(window_blocks));
-        !self.reclaim.paced || self.reclaim.queue.is_empty() || self.reclaim.pace.may_copy()
+        let watermarks = self.active_watermarks();
+        let ramp = Ramp::new(
+            watermarks.start(),
+            watermarks.floor(),
+            self.log.segments.allocatable_count(),
+        );
+        self.reclaim.debt.admit(1, ramp);
+        let window = CleanerShape::window_blocks(geometry);
+        let step_limit = 2 * geometry.blocks_per_segment.div_ceil(window) + THROTTLE_EXTRA_STEPS;
+        // Bounded by `step_limit`: past it the write goes on and the next write continues.
+        for _ in 0..step_limit {
+            if !self.reclaim.debt.exceeds(u64::from(window)) || !self.active_cleaner() {
+                return Ok(());
+            }
+            self.reclaim.stats.throttle_steps += 1;
+            match self.maintain(SelectionMode::Active) {
+                Ok(MaintenanceStep::Idle) => return Ok(()),
+                Ok(MaintenanceStep::Waiting) => {
+                    self.reclaim.stats.throttle_waits += 1;
+                    if !self.wait_for_cleaner(PRESSURE_WAIT)? {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "cleaner did not report while a write waited for it",
+                        ));
+                    }
+                }
+                Ok(_) => {}
+                // A publication that does not fit; admission decides whether the write fits.
+                Err(error) if !self.is_failed() && error.raw_os_error() == Some(libc::ENOSPC) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
-    /// Lets active steps copy without earning credit from user writes.
+    /// Lets writes go on whatever the active cleaner owes.
     #[cfg(test)]
-    pub(crate) fn unpace_active_cleaner(&mut self) {
-        self.reclaim.paced = false;
+    pub(crate) fn unthrottle_writes(&mut self) {
+        self.reclaim.throttle = false;
+    }
+
+    /// Frees each victim before the next one starts, as before batching.
+    #[cfg(test)]
+    pub(crate) fn unbatch_victims(&mut self) {
+        self.reclaim.batched = false;
     }
 
     /// Blocks the relocation head has appended: copied payloads and their footers.
@@ -343,7 +389,7 @@ impl Volume {
     /// Sets the active cleaner's thresholds for the current geometry and reserve. Called at
     /// open and after backing growth.
     pub(crate) fn set_active_watermarks(&mut self) {
-        let watermarks = ActiveWatermarks::new(self.log.geometry, self.victim_floor());
+        let watermarks = self.active_watermarks();
         self.log.segments.set_active_watermarks(watermarks);
     }
 
@@ -369,7 +415,7 @@ impl Volume {
         loop {
             let step = self.maintain(mode)?;
             match step {
-                MaintenanceStep::Idle | MaintenanceStep::Waiting | MaintenanceStep::Paced => {
+                MaintenanceStep::Idle | MaintenanceStep::Waiting => {
                     return Ok(step);
                 }
                 _ if clock.now() >= deadline => return Ok(step),
@@ -443,8 +489,9 @@ impl Volume {
             + 2
     }
 
-    /// Free segments that let idle or active cleaning start any victim: a worst-case relocation
-    /// and two publications on top of the reserve they leave alone (see `can_start_victim`).
+    /// Free segments that let idle cleaning start any victim: a worst-case relocation and two
+    /// publications on top of the reserve it leaves alone (see `can_start_victim`).
+    #[cfg(test)]
     pub(crate) fn victim_floor(&self) -> u32 {
         self.reserve.segments
             + self.reserve.relocation_segments
@@ -454,12 +501,19 @@ impl Volume {
     /// Whether relocating `victim` and then publishing twice fits the space left, so that a
     /// started victim can always be released (the progress contract). Idle cleaning also
     /// leaves the foreground reserve alone, so it can never push a write into `ENOSPC`.
+    ///
+    /// Pressure and active victims may spend the reserve. That keeps the contract: user
+    /// admission never takes the reserve, the reserve holds the copies and two publications of
+    /// one worst-case victim, and one victim is cleaned at a time. So writes admitted while a
+    /// victim is cleaned can take at most the free space above the reserve, and the victim
+    /// still fits. Before, the active cleaner kept the reserve too: once free space fell below
+    /// the victim floor it could start no victim, and only pressure cleaning ran (BUG-PERF-2).
     pub(crate) fn can_start_victim(&self, victim: u32, mode: SelectionMode) -> bool {
         let live = self.log.segments.live_blocks(victim);
         let copies = u64::from(live) + copy_overhead_blocks(live, self.reserve.relocation_batch);
         let keep = match mode {
-            SelectionMode::Pressure => 0,
-            SelectionMode::Idle | SelectionMode::Active => self.reserve.segments,
+            SelectionMode::Pressure | SelectionMode::Active => 0,
+            SelectionMode::Idle => self.reserve.segments,
         };
         self.maintenance_fits(copies, 2, keep)
     }
@@ -485,7 +539,17 @@ impl Volume {
             ScanState::None => {}
         }
         self.offer_discards()?;
-        if self.log.segments.pending_free_count() > 0 {
+        let pending = self.log.segments.pending_free_count();
+        let watermarks = self.active_watermarks();
+        // At the throttle floor a batch would hold space the writes are waiting for.
+        let low = self.log.segments.allocatable_count() <= watermarks.floor();
+        let batch = if self.reclaim.batched {
+            watermarks.batch_victims()
+        } else {
+            1
+        };
+        if pending > 0 && (mode == SelectionMode::Pressure || low || pending >= batch) {
+            // A write waits for space, or the batch is full: free the pending victims.
             return self.barrier_publication();
         }
         if mode == SelectionMode::Idle
@@ -494,7 +558,7 @@ impl Volume {
             // Plenty of free space: idle cleaning would only churn. Every barrier publication
             // leaves stale table pages behind, so without a floor on free space idle cleaning
             // feeds itself forever, one segment of stale metadata per cycle.
-            return Ok(MaintenanceStep::Idle);
+            return self.rest();
         }
         self.reclaim.stats.select_calls += 1;
         match select(&self.log, mode, None, self.reserve.relocation_batch) {
@@ -505,10 +569,10 @@ impl Volume {
             }
             Selection::Victim(victim) if !self.can_start_victim(victim, mode) => {
                 // Copies would eat into the space the freeing publications need.
-                Ok(MaintenanceStep::Idle)
+                self.rest()
             }
             Selection::Victim(victim) => {
-                self.reclaim.pace.start_victim(
+                self.reclaim.debt.start_victim(
                     self.log.segments.live_blocks(victim),
                     self.log.geometry.blocks_per_segment,
                 );
@@ -527,8 +591,28 @@ impl Volume {
             }
             // A recently sealed segment becomes eligible once both roots pass its seal LSN.
             Selection::AwaitPublication => self.barrier_publication(),
-            Selection::Nothing => Ok(MaintenanceStep::Idle),
+            Selection::Nothing => self.rest(),
         }
+    }
+
+    /// No victim starts now. Victims pending in a batch are freed instead of waiting, so a
+    /// batch never holds space while the cleaner has nothing else to do.
+    fn rest(&mut self) -> Result<MaintenanceStep, MaintenanceError> {
+        if self.log.segments.pending_free_count() > 0 {
+            return self.barrier_publication();
+        }
+        Ok(MaintenanceStep::Idle)
+    }
+
+    /// The active cleaner's thresholds for the current geometry and reserve.
+    pub(crate) fn active_watermarks(&self) -> ActiveWatermarks {
+        ActiveWatermarks::new(self.log.geometry, self.throttle_floor())
+    }
+
+    /// Free segments the write throttle defends: the reserve plus two publications, so that the
+    /// checkpoints that free a batch of victims fit without touching the reserve.
+    pub(crate) fn throttle_floor(&self) -> u32 {
+        self.reserve.segments + 2 * self.reserve.publication_segments
     }
 
     /// Applies every event the cleaner has reported so far.
@@ -780,10 +864,7 @@ impl Volume {
         }
         assert!(end > range.start, "nonempty prefix fits a nonempty cache");
         let record_bytes = (end - range.start + 1) as u64 * BLOCK_SIZE as u64;
-        if needed_slots > capacity
-            || self.log.blocks_since_checkpoint * BLOCK_SIZE as u64 + record_bytes
-                > self.checkpoint_after_bytes
-        {
+        if needed_slots > capacity || self.checkpoint_due(record_bytes) {
             self.mapping
                 .publish(&mut self.backing_io, &self.backing, &mut self.log)?;
             self.mapping.pressure_checkpoints += 1;

@@ -223,7 +223,10 @@ impl ReleaseStats {
 /// Configuration for opening a volume.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VolumeOpenOptions {
-    /// Maximum physical log bytes appended on both heads after the selected checkpoint.
+    /// Physical log bytes appended on both heads after a checkpoint before the next one is due,
+    /// when few mapping pages are dirty. With many dirty pages the interval grows up to 16 times
+    /// this, so that checkpoints write at most one block per 16 the log appends. Recovery
+    /// replays at most 16 times this.
     pub checkpoint_after_bytes: u64,
     /// Write-back buffer capacity in bytes, clamped to the device at open. A one-block value keeps
     /// write-through semantics; larger values coalesce writes and release them on flush or FUA.
