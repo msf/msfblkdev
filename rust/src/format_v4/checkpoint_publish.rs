@@ -7,7 +7,7 @@ use super::{
     descriptor::CheckpointDescriptor,
     geometry::{DIRECT_POINTERS, INDIRECT_POINTERS, TABLE_POINTERS},
     log::Log,
-    mapping_page::MappingPageRecord,
+    mapping_page::encode_snapshot,
     storage::{self, BATCH_BLOCKS},
 };
 use crate::{
@@ -73,13 +73,13 @@ impl Log {
                 self.advance_head(io, backing, HeadId::User)?;
             }
             let header = batch.next_header(self, RecordKind::MappingPage);
-            let record = MappingPageRecord {
+            encode_snapshot(
                 header,
                 page_id,
-                // The codec owns its fixed arrays; cloning copies 4,032 stack bytes.
-                entries: entries.clone(),
-            };
-            record.encode(geometry, &mut self.scratch[batch.count].0)?;
+                entries,
+                geometry,
+                &mut self.scratch[batch.count].0,
+            )?;
             #[cfg(any(test, feature = "test-failpoints"))]
             crate::pause_at_indexed_failpoint("mapping-page-write-before", u64::from(page_id))?;
             batch.headers[batch.count] = header;

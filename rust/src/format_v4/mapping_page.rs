@@ -46,6 +46,39 @@ pub(crate) fn validate_entries(
     Ok(())
 }
 
+/// Encodes a mapping-page snapshot of `entries` into `bytes` and seals it. Fails, leaving
+/// `bytes` unsealed, when the header or any entry is invalid (see `validate_entries`).
+///
+/// Every publication encodes each dirty page, and those pages are mostly out of cache. So this
+/// takes the entries by reference instead of a cloned record, and copies them before it
+/// validates them, so validation reads them from cache.
+pub(crate) fn encode_snapshot(
+    header: RecordHeader,
+    page_id: u32,
+    entries: &MappingEntries,
+    geometry: Geometry,
+    bytes: &mut [u8; BLOCK_SIZE],
+) -> io::Result<()> {
+    if header.kind != RecordKind::MappingPage {
+        return Err(invalid_data("expected mapping-page record"));
+    }
+    header.validate(geometry, header.volume_id)?;
+    header.encode(bytes);
+    bytes[PAGE_ID_OFFSET..PAGE_ID_OFFSET + 4].copy_from_slice(&page_id.to_le_bytes());
+    // A plain copy loop, which the compiler vectorizes; validation is a separate pass over the
+    // entries the copy just brought into cache.
+    for index in 0..ENTRIES_PER_PAGE {
+        let address = ADDRESS_OFFSET + index * 4;
+        let checksum = PAYLOAD_CHECKSUM_OFFSET + index * 8;
+        bytes[address..address + 4].copy_from_slice(&entries.physical_addr[index].to_le_bytes());
+        bytes[checksum..checksum + 8]
+            .copy_from_slice(&entries.payload_checksum[index].to_le_bytes());
+    }
+    validate_entries(entries, geometry, page_id)?;
+    seal_metadata_record(bytes);
+    Ok(())
+}
+
 impl MappingPageRecord {
     fn validate(&self, geometry: Geometry) -> io::Result<()> {
         if self.header.kind != RecordKind::MappingPage {
@@ -60,19 +93,7 @@ impl MappingPageRecord {
         geometry: Geometry,
         bytes: &mut [u8; BLOCK_SIZE],
     ) -> io::Result<()> {
-        self.validate(geometry)?;
-        self.header.encode(bytes);
-        bytes[PAGE_ID_OFFSET..PAGE_ID_OFFSET + 4].copy_from_slice(&self.page_id.to_le_bytes());
-        for index in 0..ENTRIES_PER_PAGE {
-            let address = ADDRESS_OFFSET + index * 4;
-            let checksum = PAYLOAD_CHECKSUM_OFFSET + index * 8;
-            bytes[address..address + 4]
-                .copy_from_slice(&self.entries.physical_addr[index].to_le_bytes());
-            bytes[checksum..checksum + 8]
-                .copy_from_slice(&self.entries.payload_checksum[index].to_le_bytes());
-        }
-        seal_metadata_record(bytes);
-        Ok(())
+        encode_snapshot(self.header, self.page_id, &self.entries, geometry, bytes)
     }
 
     /// Validates traversal fields and the page ID without accepting the mapping entries.
