@@ -2,6 +2,7 @@ use super::*;
 use crate::format_v4::{
     NO_PREVIOUS_BOUNDARY, RecordHeader, RecordKind,
     data_record::DataRecord,
+    heads::plan_append,
     reservation::{Reservation, ensure_user_space},
 };
 use crate::{MAXIMUM_PAYLOAD_BLOCKS, accounted_io::submit_user_record};
@@ -9,7 +10,7 @@ use io_uring::{opcode, squeue, types};
 use std::os::fd::AsRawFd;
 
 /// Data records one release submits together before it waits for them. A full default buffer
-/// (1,024 blocks) packs into at most four records.
+/// (1,014 blocks) packs into three records; a larger configured buffer takes several groups.
 const RECORDS_IN_FLIGHT: usize = 4;
 
 /// Preallocated state for the records one grouped release has in flight: each record's LBAs and
@@ -253,21 +254,8 @@ impl Volume {
             return false;
         }
         let geometry = self.log.geometry;
-        let mut head = self.log.head(HeadId::User);
-        let mut remaining = self.write_buffer.len();
-        let mut lsn = self.log.next_lsn;
-        // Bounded by the buffer: every iteration places at least one payload or returns.
-        while remaining > 0 {
-            let room = head.payload_room(geometry);
-            if room == 0 {
-                return false;
-            }
-            let count = room.min(remaining);
-            head.advance(head.header(RecordKind::Data, self.log.volume_id, lsn, count as u32));
-            remaining -= count;
-            lsn += 1;
-        }
-        true
+        let room = self.log.head(HeadId::User).room(geometry);
+        plan_append(geometry, room, self.write_buffer.len() as u64, 0).links == 0
     }
 
     fn release_grouped(&mut self) -> io::Result<()> {
@@ -281,7 +269,9 @@ impl Volume {
     /// writes together and waits for all of them, then commits each record and installs its
     /// mappings in LSN order. A failed or short write installs nothing of its group; the caller
     /// latches the volume. Records that completed beside a failed one are never acknowledged,
-    /// and recovery replays only the log's valid prefix.
+    /// and recovery replays only the log's valid prefix. A crash can leave completed records
+    /// after a missing one; this is safe only because no group crosses a segment link and
+    /// recovery zeroes from the tail to the end of the open segment.
     fn release_groups(&mut self, group: &mut ReleaseGroup) -> io::Result<()> {
         let geometry = self.log.geometry;
         let volume_id = self.log.volume_id;

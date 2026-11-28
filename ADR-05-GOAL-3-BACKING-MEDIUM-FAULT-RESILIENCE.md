@@ -291,7 +291,7 @@ These are proposed integrations. The tool capabilities measured during the spike
 
 Tier 0 is needed for exact short operations, tears and misdirected writes. Tier 2 provides errors and delay, not exact tears. Tier 3 adds dropped writes, corruption and flush-order capture. Process-crash testing alone is not a `LosePending` injector.
 
-`CrashDevice` would terminate its test-created process after a selected completed operation. An operation sweep replaces named failpoints after equivalent coverage is proved. The existing engine publishes mappings between `record-write-complete` and `mapping-published` without intervening I/O. Those two failpoints have identical persistent state in the current serialized engine. Their tests may be consolidated with new evidence, not silently removed from the accepted baseline.
+`CrashDevice` would terminate its test-created process after a selected completed operation. An operation sweep replaces named failpoints after equivalent coverage is proved. The existing engine publishes mappings between `record-write-complete` and `mapping-published` without intervening I/O. Those two failpoints have identical persistent state in the engine, for each record on the serial path and for each record of a grouped release. Their tests may be consolidated with new evidence, not silently removed from the accepted baseline.
 
 Native completion tests, direct-I/O alignment, real filesystems, ublk decoding, `fio` verification and process restart remain necessary. Simulation supplements them. Future power-cycle evidence is separate again.
 

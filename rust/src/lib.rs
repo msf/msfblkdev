@@ -128,12 +128,14 @@ fn pause_at_failpoint(name: &str, index: Option<u64>) -> io::Result<()> {
 struct AlignedBlock([u8; BLOCK_SIZE]);
 
 /// Preallocated `writev` iovecs reused per release. It only holds pointers into this `Volume`'s own
-/// stable heap arena and footer scratch, and is cleared between releases.
+/// stable heap: the write-buffer arena, the footer scratch and the `ReleaseGroup` footers.
 struct ReleaseIovecs(Vec<libc::iovec>);
 
-// SAFETY: the iovecs reference arena and footer memory owned by the same `Volume`. That memory is
-// heap-allocated and stable for the volume's life, so it stays valid when the `Volume` moves
-// between threads, and the vector is empty except during a single-threaded release call.
+// SAFETY: the iovecs point only into heap memory owned by the same `Volume`: the write-buffer
+// arena, the footer scratch and the `ReleaseGroup` footers, all allocated once and never moved.
+// Userspace never dereferences them; the kernel reads them only during a release on the thread
+// that owns the `Volume`, which waits for every write before it returns. Pointers left behind
+// after a release are never used again, so moving the `Volume` to another thread is sound.
 unsafe impl Send for ReleaseIovecs {}
 
 /// Reason a write-back release was triggered.
@@ -521,7 +523,7 @@ fn wait_batch(ring: &mut Option<IoUring>, expected: &[i32]) -> io::Result<()> {
     let mut seen = [false; accounted_io::READ_BATCH_BLOCKS];
     let mut completed = 0;
     let mut first_error = None;
-    // Bounded by `count`: every submitted read completes once, and an unexpected completion
+    // Bounded by `count`: every submitted operation completes once, and an unexpected completion
     // or a failed wait ends the loop.
     while completed < count {
         let queue = ring

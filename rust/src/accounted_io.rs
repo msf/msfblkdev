@@ -3,8 +3,9 @@ use crate::{AlignedBlock, read_block_exact};
 use io_uring::{IoUring, opcode, squeue};
 use std::{fs::File, io};
 
-/// Reads that `BackingIo::read_blocks` submits at once, and so the ring's size (TODO-2).
-/// Checkpoint load is the only caller; every other operation keeps one request in flight.
+/// Operations one batch submits at once, and so the ring's size (TODO-2): checkpoint-load reads
+/// through `BackingIo::read_blocks`, and a grouped release's data-record writes through
+/// `BackingIo::write_batch`. Every other operation keeps one request in flight.
 pub(crate) const READ_BATCH_BLOCKS: usize = 64;
 
 #[cfg(test)]
@@ -106,6 +107,12 @@ impl BackingIo {
         assert!(
             self.batches_writes(),
             "a write batch has no ledger or test seam"
+        );
+        debug_assert!(
+            entries
+                .iter()
+                .all(|entry| entry.get_opcode() == u32::from(opcode::Writev::CODE)),
+            "a write batch holds data-record writevs only"
         );
         #[cfg(test)]
         if let Some(index) = self.fail_batch_write.take() {
