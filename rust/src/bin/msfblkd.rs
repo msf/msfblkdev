@@ -69,6 +69,9 @@ const CLEANER_WAKEUP_SLOT: u16 = 1;
 // tag indexes a request buffer.
 const TARGET_OP_TIMER: u32 = 1;
 const TARGET_OP_WAKEUP: u32 = 2;
+/// How often the queue loop logs `event=reclaim_sample`: often enough to follow free space
+/// through a benchmark window of about 40 s, rare enough to cost nothing.
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const DISCARD_GRANULARITY_BYTES: u32 = LOGICAL_BLOCK_BYTES;
 
 static SIGTERM_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -953,6 +956,8 @@ struct Maintenance<'c> {
     growths: u64,
     stale_timers: u64,
     last_step: Option<MaintenanceStep>,
+    started: Instant,
+    last_sample: Instant,
 }
 
 impl<'c> Maintenance<'c> {
@@ -981,7 +986,35 @@ impl<'c> Maintenance<'c> {
             growths: 0,
             stale_timers: 0,
             last_step: None,
+            started: clock.now(),
+            last_sample: clock.now(),
         }
+    }
+
+    /// Logs the cleaning state once per `SAMPLE_INTERVAL`, so a run shows how free space and
+    /// cleaning evolve, not only the totals at shutdown. Ticks fire at least once per maximum
+    /// maintenance interval, so the samples are at most that late.
+    fn sample(&mut self, volume: &msfblk::Volume, now: Instant) {
+        if now.saturating_duration_since(self.last_sample) < SAMPLE_INTERVAL {
+            return;
+        }
+        self.last_sample = now;
+        let stats = volume.reclaim_stats();
+        let writes = volume.log_writes();
+        log_info!(
+            "event=reclaim_sample elapsed_ms={} free_segments={} active={} user_blocks={} relocation_blocks={} metadata_blocks={} segments_freed={} publications={} pressure_steps={} pressure_waits={} active_ticks={}",
+            now.saturating_duration_since(self.started).as_millis(),
+            volume.free_segments(),
+            u8::from(volume.active_cleaner()),
+            writes.user_payload_blocks,
+            writes.relocation_payload_blocks,
+            writes.metadata_blocks,
+            stats.segments_freed_total,
+            stats.barrier_publications,
+            stats.pressure_steps,
+            stats.pressure_waits,
+            self.active_ticks,
+        );
     }
 
     /// Arms the next timer: soon when maintenance has work or requests were just completed,
@@ -1071,6 +1104,7 @@ impl<'c> Maintenance<'c> {
     /// far, so cleaning keeps pace with the writes instead of waiting until a write runs out of
     /// room.
     fn tick(&mut self, volume: &mut msfblk::Volume, now: Instant) -> Result<(), io::Error> {
+        self.sample(volume, now);
         let idle = self.scheduler.idle(now);
         let active = volume.active_cleaner();
         if !idle && !active && !self.scheduler.maintenance_due(now) {

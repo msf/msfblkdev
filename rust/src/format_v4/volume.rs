@@ -326,6 +326,11 @@ impl Volume {
         }
     }
 
+    /// Segments the writer can allocate now. Cheap: no I/O and no walk of the segment table.
+    pub fn free_segments(&self) -> u32 {
+        self.log.segments.allocatable_count()
+    }
+
     pub fn space_usage(&self) -> io::Result<SpaceUsage> {
         let geometry = self.log.geometry;
         let extent = crate::backing::extent(&self.backing, self.backing_kind)?;
