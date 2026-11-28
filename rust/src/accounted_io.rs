@@ -22,6 +22,9 @@ pub(crate) enum WriteKind {
     /// Foreground data records. Only the foreground writer retains their bytes for FSYNC-01, so
     /// they keep the records-only state.
     UserRecords,
+    /// Every other write: metadata, stale-tail zeroing, cleaner relocations and FSYNC-01
+    /// replays. It ends the records-only state, as `submit_exact` does.
+    Other,
 }
 
 struct ExactIo {
@@ -129,6 +132,7 @@ impl BackingIo {
                     .all(|entry| entry.get_opcode() == u32::from(opcode::Writev::CODE)),
                 "data records are writevs"
             ),
+            WriteKind::Other => self.records_only = false,
         }
         #[cfg(test)]
         if let Some(observed) = &mut self.observed_writes {

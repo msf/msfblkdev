@@ -1,8 +1,6 @@
 //! FSYNC-01. Keep exact data-record writes until an explicit records barrier succeeds.
 use super::*;
-use crate::accounted_io::submit_exact;
-use io_uring::{opcode, types};
-use std::{os::fd::AsRawFd, time::Duration};
+use std::time::Duration;
 
 // One maximum-sized format-4 data record must fit even in an empty epoch.
 const BLOCKS: usize = crate::MAXIMUM_RECORD_BLOCKS as usize;
@@ -27,16 +25,7 @@ impl Epoch {
         let mut cursor = 0;
         for &(physical, count) in &self.extents {
             let end = cursor + count as usize;
-            let blocks = &self.blocks[cursor..end];
-            let bytes = std::mem::size_of_val(blocks);
-            let write = opcode::Write::new(
-                types::Fd(backing.as_raw_fd()),
-                blocks.as_ptr().cast(),
-                bytes as u32,
-            )
-            .offset(u64::from(physical) * BLOCK_SIZE as u64)
-            .build();
-            submit_exact(io, write, u64::from(physical), bytes as i32)?;
+            storage::write_blocks(io, backing, physical, &self.blocks[cursor..end])?;
             cursor = end;
         }
         storage::sync(io, backing)

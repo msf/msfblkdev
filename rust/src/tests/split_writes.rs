@@ -4,7 +4,9 @@
 use super::*;
 use crate::accounted_io::WriteLimits;
 use crate::accounted_io::fault_plan::{Action, FaultPlan};
+use crate::format_v4::segment_table::SegmentState;
 use crate::io_accounting::{Reader, Writer};
+use crate::{MaintenanceStep, SelectionMode};
 use ::io_uring::opcode;
 
 /// 1,500 mapping pages in eight 2,048-block segments: four full records fit segment 0.
@@ -286,4 +288,110 @@ fn a_record_that_lost_a_payload_request_recovers_as_a_torn_single_write() -> io:
         assert_eq!(bytes, payload(index), "payload {index}");
     }
     Ok(())
+}
+
+/// A checkpoint writes its snapshots in batches of `METADATA_BATCH_BLOCKS` (1 MiB). Each batch
+/// is written as in-limit requests, and the backing gets the same bytes.
+#[test]
+fn checkpoint_batches_are_written_as_in_limit_requests_and_the_same_bytes() -> io::Result<()> {
+    // Two full snapshot batches and one more page.
+    let pages = 2 * crate::format_v4::storage::METADATA_BATCH_BLOCKS as u32 + 1;
+    let options = VolumeOpenOptions {
+        write_buffer_bytes: u64::from(pages) * BLOCK_SIZE as u64,
+        cache_budget_bytes: Some(
+            crate::CacheSizing::for_capacity(pages as usize)
+                .unwrap()
+                .allocated_bytes as u64,
+        ),
+        ..VolumeOpenOptions::default()
+    };
+    let reference = TemporaryBacking::new()?;
+    format_segments(&reference, pages * 336, 8, 2048)?;
+    let backing = copy(&reference)?;
+    for (path, limit) in [(&reference.0, None), (&backing.0, Some(LIMIT_BLOCKS))] {
+        let mut volume = open_live_with_options(path, options)?;
+        for page in 0..pages {
+            volume.write_block(page * 336, &payload(page))?;
+        }
+        volume.flush()?;
+        let Some(limit) = limit else {
+            volume.close()?;
+            continue;
+        };
+        split(&mut volume, limit, 0);
+        volume
+            .mapping
+            .publish(&mut volume.backing_io, &volume.backing, &mut volume.log)?;
+        let writes = observed(&mut volume);
+        // Snapshot batches of 256, 256 and 1 blocks, then the index and the descriptor.
+        let counts: Vec<Vec<u64>> = writes.iter().map(|write| block_counts(write)).collect();
+        assert_eq!(counts[..3], [vec![128, 128], vec![128, 128], vec![1]]);
+        assert!(
+            counts
+                .iter()
+                .flatten()
+                .all(|&blocks| blocks <= u64::from(limit))
+        );
+        volume.close()?;
+    }
+    assert!(std::fs::read(&reference.0)? == std::fs::read(&backing.0)?);
+    Ok(())
+}
+
+/// The cleaner copies a victim's live payloads into records of up to 338 payloads. Such a
+/// relocation record is written as in-limit requests, and the copies read back after reopen.
+#[test]
+fn relocation_records_are_written_as_in_limit_requests() -> io::Result<()> {
+    let record = crate::MAXIMUM_PAYLOAD_BLOCKS as u32;
+    let backing = TemporaryBacking::new()?;
+    format_segments(&backing, 4 * record, 12, 512)?;
+    let options = VolumeOpenOptions {
+        write_buffer_bytes: u64::from(record) * BLOCK_SIZE as u64,
+        ..VolumeOpenOptions::default()
+    };
+    let mut volume = open_live_with_options(&backing.0, options)?;
+    // Segment 0 holds the first record whole; the second record does not fit and seals it.
+    write_payloads_at(&mut volume, 0..2 * record)?;
+    assert_eq!(volume.log.segments.state(0), SegmentState::Sealed);
+    split(&mut volume, LIMIT_BLOCKS, 0);
+    // Bounded by the steps: segment 0 has two windows, and each step advances or waits for a
+    // cleaner report.
+    for _ in 0..32 {
+        if volume.reclaim_stats().payloads_copied >= u64::from(record) {
+            break;
+        }
+        if volume.maintain(SelectionMode::Pressure)? == MaintenanceStep::Waiting {
+            assert!(volume.wait_for_cleaner(std::time::Duration::from_secs(20))?);
+        }
+    }
+    assert!(volume.reclaim_stats().payloads_copied >= u64::from(record));
+    let writes = observed(&mut volume);
+    assert!(
+        writes
+            .iter()
+            .any(|write| block_counts(write) == [128, 128, 83]),
+        "a full relocation record: {writes:?}"
+    );
+    assert!(
+        writes
+            .iter()
+            .flatten()
+            .all(|&(_, bytes)| bytes <= 128 * BLOCK_SIZE as i32)
+    );
+    volume.close()?;
+    let mut volume = open_live_with_options(&backing.0, options)?;
+    let mut bytes = [0; BLOCK_SIZE];
+    for index in 0..2 * record {
+        volume.read_block(index, &mut bytes)?;
+        assert_eq!(bytes, payload(index), "LBA {index}");
+    }
+    volume.close()
+}
+
+/// Writes payload `index` at LBA `index` and flushes.
+fn write_payloads_at(volume: &mut Volume, payloads: std::ops::Range<u32>) -> io::Result<()> {
+    for index in payloads {
+        volume.write_block(index, &payload(index))?;
+    }
+    volume.flush()
 }

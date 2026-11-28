@@ -1,6 +1,8 @@
 //! The writer's side of reclamation: hand windows to the cleaner thread, apply what it
 //! proposes, run the freeing barrier and hand freed segments over for discard.
 use super::*;
+use crate::MAXIMUM_PAYLOAD_BLOCKS;
+use crate::accounted_io::{WriteKind, WriteRequests};
 use crate::format_v4::{
     RecordHeader, RecordKind,
     data_record::DataRecord,
@@ -16,8 +18,7 @@ use crate::format_v4::{
     },
     reservation::ensure_user_space,
 };
-use crate::{MAXIMUM_PAYLOAD_BLOCKS, accounted_io::submit_exact};
-use io_uring::{opcode, types};
+use io_uring::types;
 use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, RawFd};
 use std::time::Duration;
@@ -820,19 +821,10 @@ impl Volume {
             iov_base: self.footer_scratch.0.as_ptr() as *mut libc::c_void,
             iov_len: BLOCK_SIZE,
         });
-        let write = opcode::Writev::new(
-            types::Fd(self.backing.as_raw_fd()),
-            iovecs.as_ptr(),
-            iovecs.len() as u32,
-        )
-        .offset(u64::from(start) * BLOCK_SIZE as u64)
-        .build();
-        submit_exact(
-            &mut self.backing_io,
-            write,
-            header.lsn,
-            ((count + 1) * BLOCK_SIZE) as i32,
-        )?;
+        let mut requests = WriteRequests::new();
+        let fd = types::Fd(self.backing.as_raw_fd());
+        requests.push_vectored(fd, iovecs, start, self.backing_io.write_limits);
+        self.backing_io.write(&requests, WriteKind::Other)?;
         #[cfg(any(test, feature = "test-failpoints"))]
         crate::pause_at_test_failpoint("relocation-record-write-complete")?;
         self.log.data_committed(HeadId::Relocation, header)?;

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     AlignedBlock, BLOCK_SIZE, MAX_VOLUME_BLOCKS,
-    accounted_io::{BackingIo, submit_exact},
+    accounted_io::{BackingIo, WriteKind, WriteRequests, submit_exact},
     backing::{self, BackingKind, Claim, OpenMode, Opened},
     invalid_input, io_accounting, random_volume_id,
 };
@@ -144,39 +144,46 @@ pub(crate) fn format_with_io(
     sync(&mut backing_io, &backing)
 }
 
+/// Writes `blocks` to consecutive blocks from `physical_block`, split to the backing's write
+/// limits. The write fails if any of its requests fails or is short.
 pub(crate) fn write_blocks(
     backing_io: &mut BackingIo,
     backing: &File,
     physical_block: u32,
     blocks: &[AlignedBlock],
 ) -> io::Result<()> {
-    assert!(!blocks.is_empty() && blocks.len() <= METADATA_BATCH_BLOCKS);
+    // A metadata batch, a zeroing batch, or one record that FSYNC-01 replays.
+    assert!(!blocks.is_empty() && blocks.len() <= crate::MAXIMUM_RECORD_BLOCKS as usize);
     assert_eq!(
         size_of::<AlignedBlock>(),
         BLOCK_SIZE,
         "contiguous aligned blocks"
     );
     assert!(u64::from(physical_block) + blocks.len() as u64 <= crate::MAX_BACKING_BLOCKS);
-    let expected = blocks.len() * BLOCK_SIZE;
-    let submitted = expected;
+    let submitted = blocks.len() * BLOCK_SIZE;
+    // A test write stops after this many bytes, as a short write does.
     #[cfg(test)]
     let submitted = match backing_io.metadata_short_write {
-        Some((at, limit)) if at == physical_block => limit.min(expected),
+        Some((at, limit)) if at == physical_block => limit.min(submitted),
         _ => submitted,
     };
-    let write = opcode::Write::new(
-        types::Fd(backing.as_raw_fd()),
-        blocks.as_ptr().cast::<u8>(),
-        submitted as u32,
-    )
-    .offset(u64::from(physical_block) * BLOCK_SIZE as u64)
-    .build();
-    submit_exact(
-        backing_io,
-        write,
-        u64::from(physical_block),
-        expected as i32,
-    )
+    let fd = types::Fd(backing.as_raw_fd());
+    let mut requests = WriteRequests::new();
+    for range in backing_io
+        .write_limits
+        .requests(u64::from(physical_block), blocks.len())
+    {
+        let first = u64::from(physical_block) + range.start as u64;
+        let bytes = range.len() * BLOCK_SIZE;
+        let length = submitted
+            .saturating_sub(range.start * BLOCK_SIZE)
+            .min(bytes);
+        let write = opcode::Write::new(fd, blocks[range].as_ptr().cast::<u8>(), length as u32)
+            .offset(first * BLOCK_SIZE as u64)
+            .build();
+        requests.push(write, bytes, first);
+    }
+    backing_io.write(&requests, WriteKind::Other)
 }
 
 pub(crate) fn sync(backing_io: &mut BackingIo, backing: &File) -> io::Result<()> {
@@ -195,20 +202,8 @@ pub(crate) fn zero_blocks(
     let mut offset = 0;
     while offset < count {
         let batch = (count - offset).min(BATCH_BLOCKS as u64);
-        let block = start + offset;
-        let write = opcode::Write::new(
-            types::Fd(backing.as_raw_fd()),
-            zero.as_ptr().cast::<u8>(),
-            (batch as usize * BLOCK_SIZE) as u32,
-        )
-        .offset(block * BLOCK_SIZE as u64)
-        .build();
-        submit_exact(
-            backing_io,
-            write,
-            block,
-            (batch as usize * BLOCK_SIZE) as i32,
-        )?;
+        let block = u32::try_from(start + offset).expect("backing blocks fit u32");
+        write_blocks(backing_io, backing, block, &zero[..batch as usize])?;
         #[cfg(any(test, feature = "test-failpoints"))]
         crate::pause_at_indexed_failpoint(
             crate::STALE_TAIL_CLEAR_BLOCK_COMPLETE_FAILPOINT,
