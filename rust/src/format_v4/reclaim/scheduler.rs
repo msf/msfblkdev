@@ -44,6 +44,11 @@ impl ActiveWatermarks {
         Self { start, stop }
     }
 
+    /// Free segments below which the active cleaner starts.
+    pub(crate) fn start(self) -> u32 {
+        self.start
+    }
+
     /// Whether the active cleaner runs with `free_segments` allocatable, given whether it ran
     /// before.
     pub(crate) fn active(self, was_active: bool, free_segments: u32) -> bool {

@@ -9,6 +9,7 @@ use crate::format_v4::{
         Entry, MetadataKind, ProposalBuffer, ReclaimStats,
         active::ActiveProgress,
         cleaner::{CleanerHandle, Command, DISCARD_SLOTS, Event},
+        pace::{ActivePace, Ramp},
         scanner::ScanCursor,
         scheduler::ActiveWatermarks,
         select::{Selection, SelectionMode, copy_overhead_blocks, select},
@@ -35,6 +36,8 @@ pub enum MaintenanceStep {
     Published { freed: u32 },
     /// The cleaner holds the only work there is; nothing changes until its event arrives.
     Waiting,
+    /// The active cleaner holds a scanned window back until more user writes earn its copies.
+    Paced,
     /// Nothing to do: no pending release, no proposals and no eligible victim.
     Idle,
 }
@@ -84,6 +87,10 @@ pub(crate) struct Reclaim {
     discard_disabled: bool,
     pub(super) discards_in_flight: usize,
     active: ActiveProgress,
+    pace: ActivePace,
+    /// Whether active copies wait for user writes to earn them. Tests of other active behavior
+    /// turn it off, because they drive the cleaner without writes.
+    paced: bool,
 }
 
 impl Reclaim {
@@ -116,6 +123,8 @@ impl Reclaim {
             discard_disabled: false,
             discards_in_flight: 0,
             active: ActiveProgress::default(),
+            pace: ActivePace::default(),
+            paced: true,
         })
     }
 
@@ -148,8 +157,9 @@ impl Volume {
 
     /// Runs one bounded maintenance step without blocking. Under `Pressure` the writer
     /// prefers the emptiest victim and may spend the reserve; `Idle` prefers old, mostly dead
-    /// segments; `Active` prefers the emptiest victim, keeps the reserve and checks its progress
-    /// (see `active_cleaner`). A publication that won't fit returns `ENOSPC` before writing. A
+    /// segments; `Active` prefers the emptiest victim, keeps the reserve, checks its progress
+    /// (see `active_cleaner`) and applies copies only as fast as the user writes earn them,
+    /// returning `Paced` while a window waits. A publication that won't fit returns `ENOSPC` before writing. A
     /// backing `ENOSPC` fails the volume.
     pub fn maintain(&mut self, mode: SelectionMode) -> io::Result<MaintenanceStep> {
         self.check_operational()?;
@@ -172,9 +182,13 @@ impl Volume {
         let segment_blocks = u64::from(self.log.geometry.blocks_per_segment);
         let user_blocks = self.log.writes.user_payload_blocks;
         let freed = self.log.segments.freed_count();
-        self.reclaim
+        if self
+            .reclaim
             .active
-            .follow_latch(self.log.segments.active_starts());
+            .follow_latch(self.log.segments.active_starts())
+        {
+            self.reclaim.pace.reset(user_blocks);
+        }
         if self.reclaim.active.window_full()
             && self.between_victims()
             && self
@@ -189,10 +203,19 @@ impl Volume {
             );
             return Ok(MaintenanceStep::Idle);
         }
+        if !self.pace_allows_copies(user_blocks) {
+            // Keep the cleaner reading ahead; only the copies wait for the writes.
+            let dispatched = self.dispatch_scan();
+            self.latch(dispatched)?;
+            self.reclaim.stats.active_paced += 1;
+            return Ok(MaintenanceStep::Paced);
+        }
         self.reclaim.active.begin_step(freed);
         let appended = self.log.writes.appended_blocks();
+        let copies = self.copy_blocks();
         let victims = self.reclaim.stats.victims_selected;
         let result = self.maintain_step(SelectionMode::Active);
+        self.reclaim.pace.debit(self.copy_blocks() - copies);
         self.reclaim.active.record_step(
             self.log.writes.appended_blocks() - appended,
             self.reclaim.stats.victims_selected > victims,
@@ -208,6 +231,32 @@ impl Volume {
             self.reclaim.active.pause(user_blocks, segment_blocks);
         }
         self.finish_maintenance(result)
+    }
+
+    /// Earns copy credit for the user writes since the last active step, and says whether a
+    /// queued window may be applied. Only copies are paced: selections, reads and freeing
+    /// publications always run, because they are what makes space.
+    fn pace_allows_copies(&mut self, user_blocks: u64) -> bool {
+        let geometry = self.log.geometry;
+        let floor = self.victim_floor();
+        let start = ActiveWatermarks::new(geometry, floor).start();
+        let ramp = Ramp::new(start, floor, self.log.segments.allocatable_count());
+        let window_blocks = crate::format_v4::budget::CleanerShape::window_blocks(geometry);
+        self.reclaim
+            .pace
+            .accrue(user_blocks, ramp, u64::from(window_blocks));
+        !self.reclaim.paced || self.reclaim.queue.is_empty() || self.reclaim.pace.may_copy()
+    }
+
+    /// Lets active steps copy without earning credit from user writes.
+    #[cfg(test)]
+    pub(crate) fn unpace_active_cleaner(&mut self) {
+        self.reclaim.paced = false;
+    }
+
+    /// Blocks the relocation head has appended: copied payloads and their footers.
+    fn copy_blocks(&self) -> u64 {
+        self.log.writes.relocation_payload_blocks + self.log.writes.relocation_footer_blocks
     }
 
     /// No victim is being scanned or applied, and no release waits for a publication.
@@ -319,7 +368,9 @@ impl Volume {
         loop {
             let step = self.maintain(mode)?;
             match step {
-                MaintenanceStep::Idle | MaintenanceStep::Waiting => return Ok(step),
+                MaintenanceStep::Idle | MaintenanceStep::Waiting | MaintenanceStep::Paced => {
+                    return Ok(step);
+                }
                 _ if clock.now() >= deadline => return Ok(step),
                 _ => {}
             }
@@ -456,6 +507,10 @@ impl Volume {
                 Ok(MaintenanceStep::Idle)
             }
             Selection::Victim(victim) => {
+                self.reclaim.pace.start_victim(
+                    self.log.segments.live_blocks(victim),
+                    self.log.geometry.blocks_per_segment,
+                );
                 let cursor = ScanCursor::start(
                     self.log.geometry,
                     victim,

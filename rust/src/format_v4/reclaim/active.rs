@@ -34,15 +34,18 @@ pub(crate) struct ActiveProgress {
 
 impl ActiveProgress {
     /// Starts over when the latch turned on again since the last step: a new episode of low
-    /// free space opens a fresh window and forgets earlier stalls. The pause is kept.
-    pub(crate) fn follow_latch(&mut self, latch_start: u64) {
-        if latch_start != self.latch_start {
-            *self = Self {
-                latch_start,
-                paused_until_user_blocks: self.paused_until_user_blocks,
-                ..Self::default()
-            };
+    /// free space opens a fresh window and forgets earlier stalls. The pause is kept. Returns
+    /// whether it started over.
+    pub(crate) fn follow_latch(&mut self, latch_start: u64) -> bool {
+        if latch_start == self.latch_start {
+            return false;
         }
+        *self = Self {
+            latch_start,
+            paused_until_user_blocks: self.paused_until_user_blocks,
+            ..Self::default()
+        };
+        true
     }
 
     /// Whether the window holds all its victims and waits for its verdict.

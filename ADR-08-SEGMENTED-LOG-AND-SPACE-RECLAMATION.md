@@ -1062,7 +1062,12 @@ the test, probe or review that exposed the defect the rule fixes.
     blocks than its steps appended. The pause lasts one segment of user writes and doubles for
     each consecutive stall, up to 64 segments. A step that finds no victim to start pauses the
     cleaner for one segment of user writes. Measured on the aged fio smoke run: IOPS +10%,
-    pressure steps −33%.
+    pressure steps −33%. The active cleaner's copies are paced: each user block written earns
+    `live / (segment_blocks - live)` copies for the current victim. The rate rises in inverse
+    proportion to the free segments left above the victim floor, from level at the start
+    threshold. Credit is capped at one window. A window waits until the writes have earned its
+    copies; reads, selections and freeing publications are never paced. In an idle gap the daemon
+    runs idle maintenance, which is not paced.
 
 ### Review finding dispositions
 

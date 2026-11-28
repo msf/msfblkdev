@@ -1000,7 +1000,7 @@ impl<'c> Maintenance<'c> {
         let work_pending = volume.maintenance_ready()
             || !matches!(
                 self.last_step,
-                Some(MaintenanceStep::Idle | MaintenanceStep::Waiting)
+                Some(MaintenanceStep::Idle | MaintenanceStep::Waiting | MaintenanceStep::Paced)
             );
         let wait = if work_pending || !self.scheduler.idle(now) {
             self.scheduler.wait_hint(now)
@@ -1089,7 +1089,9 @@ impl<'c> Maintenance<'c> {
             (false, true) => self.active_ticks += 1,
             (false, false) => self.due_ticks += 1,
         }
-        let mode = if active {
+        // Active cleaning is paced to the writes; in an idle gap there are no writes to pace
+        // against, so idle maintenance applies whatever the cleaner has read.
+        let mode = if active && !idle {
             SelectionMode::Active
         } else {
             SelectionMode::Idle
