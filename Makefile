@@ -82,7 +82,8 @@ bench-aged-matrix:
 		cargo build --locked --profile $(BENCH_DAEMON_PROFILE) --bin msfblkd --bin msfblkctl
 	@python3 -B tools/aged-sqlite/matrix.py \
 		--daemon $(CURDIR)/rust/target/$(BENCH_DAEMON_PROFILE)/msfblkd \
-		--run-arg=--msfblkctl=$(CURDIR)/rust/target/$(BENCH_DAEMON_PROFILE)/msfblkctl \
+		--msfblkctl $(CURDIR)/rust/target/$(BENCH_DAEMON_PROFILE)/msfblkctl \
+		--daemon-commit "$$(git describe --tags --always --dirty --long)" \
 		$(if $(filter 1,$(PROFILE)),--run-arg=--perf) $(MATRIX_ARGS)
 
 # Engine write path under hyperfine: seeded random 4 KiB writes on a fresh tmpfs backing per run,

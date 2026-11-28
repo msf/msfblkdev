@@ -13,6 +13,7 @@ run on filesystem variants and fio on block variants; other pairs are skipped.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import subprocess
@@ -25,14 +26,22 @@ import report
 ROOT = Path(__file__).resolve().parents[2]
 RUN = Path(__file__).resolve().parent / "run.py"
 
-# benchmark -> (client, workload, title)
+ZIPFIAN_KEYS = ["--ycsb", "requestdistribution=zipfian"]
+# benchmark -> (client, workload, title, extra run.py arguments)
 BENCHMARKS = {
-    "sqlite-a": ("ycsb-sqlite", "a", "YCSB A on SQLite"),
-    "sqlite-f": ("ycsb-sqlite", "f", "YCSB F on SQLite"),
-    "rocksdb-a": ("ycsb-rocksdb", "a", "YCSB A on RocksDB"),
-    "rocksdb-f": ("ycsb-rocksdb", "f", "YCSB F on RocksDB"),
-    "fio-uniform": ("fio", "uniform", "fio 4 KiB random writes, uniform"),
-    "fio-zipf": ("fio", "zipf", "fio 4 KiB random writes, Zipf 1.2"),
+    "sqlite-a": ("ycsb-sqlite", "a", "YCSB A on SQLite", []),
+    "sqlite-a-zipf": ("ycsb-sqlite", "a", "YCSB A on SQLite, Zipfian keys", ZIPFIAN_KEYS),
+    "sqlite-b": ("ycsb-sqlite", "b", "YCSB B on SQLite", []),
+    "sqlite-f": ("ycsb-sqlite", "f", "YCSB F on SQLite", []),
+    "rocksdb-a": ("ycsb-rocksdb", "a", "YCSB A on RocksDB", []),
+    "rocksdb-a-zipf": ("ycsb-rocksdb", "a", "YCSB A on RocksDB, Zipfian keys", ZIPFIAN_KEYS),
+    "rocksdb-b": ("ycsb-rocksdb", "b", "YCSB B on RocksDB", []),
+    "rocksdb-f": ("ycsb-rocksdb", "f", "YCSB F on RocksDB", []),
+    "fio-uniform": ("fio", "uniform", "fio 4 KiB random writes, uniform, 100% fill", []),
+    "fio-uniform-80": ("fio", "uniform", "fio 4 KiB random writes, uniform, 80% fill", ["--client-fill", "0.80"]),
+    "fio-uniform-90": ("fio", "uniform", "fio 4 KiB random writes, uniform, 90% fill", ["--client-fill", "0.90"]),
+    "fio-uniform-95": ("fio", "uniform", "fio 4 KiB random writes, uniform, 95% fill", ["--client-fill", "0.95"]),
+    "fio-zipf": ("fio", "zipf", "fio 4 KiB random writes, Zipf 1.2", []),
 }
 # Shorter names from before the client dimension existed.
 ALIASES = {"a": "sqlite-a", "f": "sqlite-f"}
@@ -77,6 +86,7 @@ IDLE_WAIT_SECONDS = 900
 COOLDOWN_SECONDS = 30
 # A run's teardown unmounts, stops the daemon and checks nothing more; it finishes in seconds.
 TEARDOWN_SECONDS = 600
+HOLD_SECONDS = 4 * 3600
 
 
 def applies(variant: str, benchmark: str) -> bool:
@@ -98,6 +108,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--order-seed", type=int, default=20261127)
     parser.add_argument("--out", type=Path, default=ROOT / "evidence" / f"aged-sqlite-matrix-{time.time_ns()}")
     parser.add_argument("--daemon", type=Path, help="daemon binary passed to every run")
+    parser.add_argument("--msfblkctl", type=Path, help="msfblkctl binary passed to every run")
+    parser.add_argument("--daemon-commit",
+                        help="the commit the daemon was built from; default: `msfblkd --version`, if it has one")
     parser.add_argument("--run-arg", dest="run_args", action="append", default=[],
                         help="extra run.py argument for every run, repeatable")
     args = parser.parse_args(argv)
@@ -109,14 +122,32 @@ def main(argv: list[str]) -> int:
     plan = {"variants": {key: VARIANTS[key][0] for key in args.variants},
             "benchmarks": {key: BENCHMARKS[key][2] for key in benchmarks},
             "repeats": args.repeats, "order_seed": args.order_seed,
-            "order": [run_name(*run) for run in runs]}
+            "order": [run_name(*run) for run in runs],
+            "daemon": provenance(args.daemon, args.msfblkctl, args.daemon_commit)}
     (args.out / "matrix.json").write_text(json.dumps(plan, indent=2) + "\n")
-    extra = [*(["--daemon", str(args.daemon)] if args.daemon else []), *args.run_args]
+    extra = [*(["--daemon", str(args.daemon)] if args.daemon else []),
+             *(["--msfblkctl", str(args.msfblkctl)] if args.msfblkctl else []), *args.run_args]
     for index, run in enumerate(runs, 1):
         run_one(args.out, index, len(runs), *run, extra)
     report.write(args.out)
     print(f"report: {args.out / 'report.html'}")
     return 0
+
+
+def provenance(daemon: Path | None, msfblkctl: Path | None, commit: str | None) -> dict | None:
+    """What the report names as the version: the binaries' hashes and the commit they came from.
+    The worktree HEAD at run time is no evidence: a commit during the matrix changes it."""
+    if not daemon:
+        return None
+    if not commit:
+        version = subprocess.run([str(daemon), "--version"], capture_output=True, text=True, check=False)
+        commit = version.stdout.strip() if version.returncode == 0 else None
+    return {"path": str(daemon), "sha256": sha256(daemon), "commit": commit or "unknown",
+            "msfblkctl": {"path": str(msfblkctl), "sha256": sha256(msfblkctl)} if msfblkctl else None}
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_name(variant: str, benchmark: str, repeat: int) -> str:
@@ -132,19 +163,24 @@ def run_one(out: Path, index: int, total: int, variant: str, benchmark: str, rep
         return
     if evidence.exists():
         evidence.rename(evidence.with_name(f"{name}.failed-{time.time_ns()}"))
+    wait_while_held(out)
     wait_until_idle()
-    client, workload, _ = BENCHMARKS[benchmark]
-    # The harness and its helpers inherit the Zen 5c cores; the daemon and the client set their
-    # own affinity to the Zen 5 cores.
-    argv = ["taskset", "-c", HARNESS_CPUS, sys.executable, "-B", str(RUN), "--client", client,
-            "--workload", workload, *CLIENT_FILESYSTEM, *pinning(), *VARIANTS[variant][2],
-            "--evidence", str(evidence), *extra]
+    argv = run_argv(variant, benchmark, evidence, extra)
     print(f"[{index}/{total}] {name}: {' '.join(argv[6:])}", flush=True)
     started = time.monotonic()
     with open(out / "runs" / f"{name}.log", "w") as log:
         code = wait_for_run(subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT))
     print(f"[{index}/{total}] {name}: {'PASS' if code == 0 else 'FAIL'} in {time.monotonic() - started:.0f} s",
           flush=True)
+
+
+def run_argv(variant: str, benchmark: str, evidence: Path, extra: list[str]) -> list[str]:
+    client, workload, _, benchmark_args = BENCHMARKS[benchmark]
+    # The harness and its helpers inherit the Zen 5c cores; the daemon and the client set their
+    # own affinity to the Zen 5 cores.
+    return ["taskset", "-c", HARNESS_CPUS, sys.executable, "-B", str(RUN), "--client", client,
+            "--workload", workload, *CLIENT_FILESYSTEM, *pinning(), *VARIANTS[variant][2],
+            *benchmark_args, "--evidence", str(evidence), *extra]
 
 
 def wait_for_run(process: subprocess.Popen) -> int:
@@ -183,6 +219,19 @@ def busy_fraction(seconds: float) -> float:
     busy = sum(after[c][0] - before[c][0] for c in MEASURED_CPUS)
     total = sum(after[c][1] - before[c][1] for c in MEASURED_CPUS)
     return busy / total if total else 0.0
+
+
+def wait_while_held(out: Path) -> None:
+    """Waits between runs while <out>/hold exists: a way to run short work, such as the harness's
+    unit tests, without overlapping a measured run."""
+    hold = out / "hold"
+    deadline = time.monotonic() + HOLD_SECONDS
+    if hold.exists():
+        print(f"held by {hold}; remove it to continue", flush=True)
+    while hold.exists() and time.monotonic() < deadline:  # bounded by the deadline
+        time.sleep(5)
+    if hold.exists():
+        print(f"warning: {hold} still exists after {HOLD_SECONDS} s; running anyway", flush=True)
 
 
 def wait_until_idle() -> None:
