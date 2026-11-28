@@ -16,6 +16,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import timeline
+
 STEADY_WINDOWS = 2
 # Matrices from before the client dimension: SQLite YCSB only, named variant-workload-rN.
 LEGACY_WRITE_OPERATION = {"a": "UPDATE", "f": "READ_MODIFY_WRITE"}
@@ -135,7 +137,7 @@ def bar_chart(measure: Measure, benchmark: str, plan: dict, cells: dict) -> str:
     variants = [v for v in plan["variants"] if cells.get((v, benchmark), {}).get(measure.key)]
     if not variants:
         return ""
-    width, height, left, bottom, top = 520, 280, 70, 20, 30
+    width, height, left, bottom, top = 420, 220, 58, 16, 26
     top_value = max(cells[(v, benchmark)][measure.key].high for v in variants) * 1.15 or 1
     slot = (width - left - 10) / len(plan["variants"])
     bar_width = min(56, slot * 0.7)
@@ -173,7 +175,7 @@ def legend(plan: dict) -> str:
     return f'<div class="legend">{items}</div>'
 
 
-def section(benchmark: str, plan: dict, cells: dict, runs: list[dict]) -> str:
+def section(benchmark: str, plan: dict, cells: dict, runs: list[dict], matrix: Path) -> str:
     head = "".join(f"<th>{html.escape(m.title)}<br><small>{m.unit}</small></th>" for m in MEASURES)
     rows = []
     for variant, label in plan["variants"].items():
@@ -189,7 +191,20 @@ def section(benchmark: str, plan: dict, cells: dict, runs: list[dict]) -> str:
     charts = "".join(f"<div>{chart}</div>" for m in MEASURES if (chart := bar_chart(m, benchmark, plan, cells)))
     return (f"<h2>{html.escape(plan['benchmarks'][benchmark])}</h2>"
             f"<table><tr><th>Backing</th><th>Passed</th>{head}</tr>" + "".join(rows) + "</table>"
-            f"{legend(plan)}<div class=charts>{charts}</div>")
+            f"{legend(plan)}<div class=charts>{charts}</div>{evolution(benchmark, plan, runs, matrix)}")
+
+
+def evolution(benchmark: str, plan: dict, runs: list[dict], matrix: Path) -> str:
+    """Per-run time series and blkctl snapshots for one benchmark (timeline.py)."""
+    color_of = {variant: COLORS[i % len(COLORS)] for i, variant in enumerate(plan["variants"])}
+    passed = [{"name": run["name"], "variant": run["variant"], "dir": matrix / "runs" / run["name"],
+               "write_operation": run["summary"]["facts"].get("write_operation", "UPDATE")}
+              for run in runs if run["workload"] == benchmark and run["result"] == "PASS"]
+    if not passed:
+        return ""
+    first = next(run["summary"] for run in runs if run["workload"] == benchmark and run["result"] == "PASS")
+    client = first["config"].get("client", "ycsb-sqlite")
+    return timeline.section(passed, color_of, client)
 
 
 def environment(runs: list[dict]) -> str:
@@ -215,7 +230,7 @@ STYLE = """
 body{font:14px/1.4 system-ui,sans-serif;margin:24px;color:#222;max-width:1500px}
 table{border-collapse:collapse;margin:8px 0 24px}th,td{border:1px solid #ddd;padding:6px 10px;text-align:right}
 th:first-child{text-align:left}small{color:#777}.env{color:#555}
-.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:16px}
+.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px}
 svg{width:100%;background:#fafafa;border:1px solid #eee}.title{font-weight:600;font-size:13px}
 .grid{stroke:#e5e5e5}.tick,.axis{font-size:11px;fill:#555}.value{font-size:11px;fill:#222}
 .whisker{stroke:#222;stroke-width:1.5}.legend span{margin-right:18px}
@@ -232,7 +247,7 @@ def write(matrix: Path) -> Path:
             f"{STEADY_WINDOWS} steady windows of each run. A unit is a YCSB operation or a 4 KiB "
             f"fio write. Write latency is UPDATE (YCSB A), READ_MODIFY_WRITE (YCSB F) or the write "
             f"completion (fio).</p>"
-            + "".join(section(b, plan, cells, runs) for b in plan["benchmarks"]) + run_list(runs))
+            + "".join(section(b, plan, cells, runs, matrix) for b in plan["benchmarks"]) + run_list(runs))
     target = matrix / "report.html"
     target.write_text(page)
     return target

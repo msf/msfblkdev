@@ -1371,7 +1371,14 @@ The runner:
 - Keeps passing runs when you start it again on the same `--out` directory.
 
 `report.html` has one section per benchmark: a table with a row per stack and a column per
-measure, and a bar chart per measure with a bar per stack. Each cell is the median of the passing
+measure, and a bar chart per measure with a bar per stack. Under the bar charts, "How the runs evolve" has one
+line per run: throughput and write p99 in 10 s buckets from the start of aging (YCSB: go-ycsb's
+per-second series; fio: `iostat` on `ublkbN`), and dead and free space from the `blkctl`
+snapshot after each phase, with links to every snapshot and to the closed backing's
+`blkctl info --segments`.
+
+To keep a matrix's results in Git, `tools/aged-sqlite/bundle.sh <matrix dir> docs/results/<name>`
+copies the small files (about 7 MB for 27 runs; no `perf.data`) and writes the report there. Each cell is the median of the passing
 repeats with the min–max range. A run's measures come from its last two windows. Daemon CPU is the
 daemon's user and system time per unit. Client CPU is the client's own CPU time per unit, from
 `wait4`. Neither includes kernel work for other tasks, such as dm-thin.
