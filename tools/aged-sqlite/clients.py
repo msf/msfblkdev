@@ -70,13 +70,17 @@ class Client:
 
 
 class Ycsb(Client):
-    write_operation_by_workload = {"a": "UPDATE", "f": "READ_MODIFY_WRITE"}
+    write_operation_by_workload = {"a": "UPDATE", "b": "UPDATE", "f": "READ_MODIFY_WRITE"}
+    # B writes on 5% of its operations, A and F on 50%: the "writes reach the device" check
+    # scales with the share of writes.
+    min_device_bytes_by_workload = {"a": 2048, "b": 200, "f": 2048}
     load_batch = 1
     driver = ""
 
     def __init__(self, workload: str):
         super().__init__(workload)
         self.write_operation = self.write_operation_by_workload[workload]
+        self.min_device_bytes_per_unit = self.min_device_bytes_by_workload[workload]
 
     def executables(self) -> list[Path]:
         return [GO_YCSB]
@@ -236,7 +240,7 @@ class Fio(Client):
 
 
 CLIENTS = {"ycsb-sqlite": YcsbSqlite, "ycsb-rocksdb": YcsbRocksdb, "fio": Fio}
-WORKLOADS_BY_CLIENT = {"ycsb-sqlite": ("a", "f"), "ycsb-rocksdb": ("a", "f"), "fio": ("uniform", "zipf")}
+WORKLOADS_BY_CLIENT = {"ycsb-sqlite": ("a", "b", "f"), "ycsb-rocksdb": ("a", "b", "f"), "fio": ("uniform", "zipf")}
 
 
 def make(name: str, workload: str) -> Client:

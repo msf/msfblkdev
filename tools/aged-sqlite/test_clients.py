@@ -21,5 +21,13 @@ class FioRegionTest(unittest.TestCase):
             clients.fio_region_bytes(4 * MIB, 0.1)
 
 
+class YcsbWorkloadTest(unittest.TestCase):
+    def test_read_mostly_b_needs_fewer_device_bytes_per_operation(self):
+        a, b = clients.make("ycsb-sqlite", "a"), clients.make("ycsb-rocksdb", "b")
+        self.assertEqual((b.write_operation, b.min_device_bytes_per_unit), ("UPDATE", 200))
+        self.assertEqual(a.min_device_bytes_per_unit, 2048)
+        self.assertTrue((clients.WORKLOADS / "b.properties").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
