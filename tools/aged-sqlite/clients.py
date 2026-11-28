@@ -177,15 +177,32 @@ class YcsbRocksdb(Ycsb):
 # ------------------------------------------------------------------ fio
 
 
+def fio_region_bytes(logical_bytes: int, fill: float) -> int:
+    """The leading part of the device that fio loads and then overwrites: `fill` of it, rounded
+    down to whole MiB so the 1 MiB load writes cover it exactly."""
+    if not 0 < fill <= 1:
+        raise ValueError(f"fio fill must be in (0, 1], got {fill}")
+    region = int(logical_bytes * fill) // metrics.MIB * metrics.MIB
+    if region == 0:
+        raise ValueError(f"fio fill {fill} leaves no whole MiB of a {logical_bytes}-byte device")
+    return region
+
+
 class Fio(Client):
-    """The v2.0 aged-fio profile on the block device itself: fill every LBA, then 4 KiB random
-    writes at queue depth 32 with an fsync every 256 writes."""
+    """The v2.0 aged-fio profile on the block device itself: fill the leading `--client-fill` of
+    the LBAs (all of them by default), then 4 KiB random writes at queue depth 32 with an fsync
+    every 256 writes, within that region only. LBAs past it are never written, so they hold no
+    live data and the engine has that much more room to clean with."""
 
     name = "fio"
     needs_filesystem = False
     write_operation = "WRITE"
     min_device_bytes_per_unit = FIO_BLOCK
     calibration_units = 262_144  # 1 GiB
+    default_fill = 1.0
+
+    def region_bytes(self, bench) -> int:
+        return fio_region_bytes(bench.logical_bytes, bench.config.client_fill or self.default_fill)
 
     def executables(self) -> list[Path]:
         return [Path(shutil.which("fio") or "fio")]
@@ -203,14 +220,16 @@ class Fio(Client):
 
     def load(self, bench) -> dict:
         started = time.monotonic()
-        self.fio(bench, "load", ["--rw=write", "--bs=1M"])
-        bench.facts["records"] = bench.logical_bytes // FIO_BLOCK
-        return {"bytes": bench.logical_bytes, "seconds": round(time.monotonic() - started, 3)}
+        region = self.region_bytes(bench)
+        self.fio(bench, "load", ["--rw=write", "--bs=1M", f"--size={region}"])
+        bench.facts["records"] = region // FIO_BLOCK
+        return {"bytes": region, "seconds": round(time.monotonic() - started, 3)}
 
     def window(self, bench, name: str, units: int, seed: int) -> WindowResult:
         distribution = {"uniform": "random", "zipf": "zipf:1.2"}[self.workload]
         job, cpu = self.fio(bench, name, [
-            "--rw=randwrite", f"--bs={FIO_BLOCK}", "--fsync=256", f"--io_size={units * FIO_BLOCK}",
+            "--rw=randwrite", f"--bs={FIO_BLOCK}", "--fsync=256", f"--size={self.region_bytes(bench)}",
+            f"--io_size={units * FIO_BLOCK}",
             f"--random_distribution={distribution}", "--randrepeat=0", f"--randseed={seed}",
             "--random_generator=tausworthe64", "--norandommap"])
         return WindowResult(job["write"]["total_ios"], metrics.summarize_fio(job), cpu)
