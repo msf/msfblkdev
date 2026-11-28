@@ -1,8 +1,11 @@
 //! Split writes: a record larger than the backing's request limit is written as several
-//! in-limit requests. It counts as written only when all of them complete.
+//! in-limit requests. It counts as written only when all of them complete, and a torn record
+//! recovers as a torn single write did.
 use super::*;
 use crate::accounted_io::WriteLimits;
+use crate::accounted_io::fault_plan::{Action, FaultPlan};
 use crate::io_accounting::{Reader, Writer};
+use ::io_uring::opcode;
 
 /// 1,500 mapping pages in eight 2,048-block segments: four full records fit segment 0.
 const PAGES: u32 = 1500;
@@ -196,6 +199,91 @@ fn a_short_request_latches_and_installs_no_record_of_the_group() -> io::Result<(
             "no mapping installed"
         );
         assert!(volume.close().is_err());
+    }
+    Ok(())
+}
+
+/// One at a time, a failed second request stops the record before its footer. After a crash,
+/// recovery keeps the flushed record before it and nothing of the torn one, as for a torn single
+/// write, and the volume takes new writes.
+#[test]
+fn a_record_torn_before_its_footer_recovers_the_flushed_prefix() -> io::Result<()> {
+    let backing = fixture()?;
+    let record = crate::MAXIMUM_PAYLOAD_BLOCKS as u32;
+    let mut volume = open_live_with_options(&backing.0, options())?;
+    split(&mut volume, LIMIT_BLOCKS, 0);
+    write_payloads(&mut volume, 0..record)?;
+    let flushed_lsn = volume.log.next_lsn;
+    let hits = FaultPlan::install(
+        &mut volume.backing_io,
+        opcode::Writev::CODE,
+        2,
+        Action::Reject(libc::EIO),
+    );
+    assert!(write_payloads(&mut volume, record..2 * record).is_err());
+    assert_eq!(hits.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(observed(&mut volume).len(), 2, "one write per record");
+    assert_eq!(
+        volume.log.next_lsn, flushed_lsn,
+        "the torn record is not committed"
+    );
+    drop(volume);
+
+    let mut volume = open_live_with_options(&backing.0, options())?;
+    let mut bytes = [0; BLOCK_SIZE];
+    for index in 0..2 * record {
+        volume.read_block(lba(index), &mut bytes)?;
+        let expected = if index < record {
+            payload(index)
+        } else {
+            [0; BLOCK_SIZE]
+        };
+        assert_eq!(bytes, expected, "payload {index}");
+    }
+    write_payloads(&mut volume, record..2 * record)?;
+    volume.close()?;
+    let mut findings = Vec::new();
+    let report = crate::check(&backing.0, &mut |finding| findings.push(finding.clone()))?;
+    assert_eq!((report.errors, report.warnings), (0, 0), "{findings:?}");
+    Ok(())
+}
+
+/// Requests of one record complete in any order. A crash can keep the footer and lose a payload
+/// request, as a crash could keep part of one large write that the kernel split. Recovery
+/// replays the record as before: the lost payloads fail their checksum on read, and the others
+/// read back.
+#[test]
+fn a_record_that_lost_a_payload_request_recovers_as_a_torn_single_write() -> io::Result<()> {
+    let backing = fixture()?;
+    let mut volume = open_live_with_options(&backing.0, options())?;
+    split(&mut volume, LIMIT_BLOCKS, 0);
+    // A full buffer releases without a flush; dropping the volume is the crash.
+    for index in 0..PAYLOADS {
+        volume.write_block(lba(index), &payload(index))?;
+    }
+    let (lost_block, lost_bytes) = observed(&mut volume)[0][1];
+    drop(volume);
+    let raw = OpenOptions::new().write(true).open(&backing.0)?;
+    raw.write_all_at(
+        &vec![0; lost_bytes as usize],
+        lost_block * BLOCK_SIZE as u64,
+    )?;
+    raw.sync_all()?;
+
+    // The first record's payloads in LBA order; its second request held 128..256.
+    let mut sorted: Vec<u32> = (0..PAYLOADS).collect();
+    sorted.sort_by_key(|&index| lba(index));
+    let mut volume = open_live_with_options(&backing.0, options())?;
+    let mut bytes = [0; BLOCK_SIZE];
+    for (position, &index) in sorted.iter().enumerate() {
+        let read = volume.read_block(lba(index), &mut bytes);
+        if (128..256).contains(&position) {
+            let error = read.expect_err("a lost payload fails its checksum");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            continue;
+        }
+        read?;
+        assert_eq!(bytes, payload(index), "payload {index}");
     }
     Ok(())
 }
