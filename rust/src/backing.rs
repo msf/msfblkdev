@@ -158,6 +158,65 @@ pub(crate) fn extent(mut file: &File, kind: BackingKind) -> io::Result<Extent> {
     })
 }
 
+/// The request limits of a block device's queue, as sysfs reports them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct QueueLimits {
+    /// Largest request in KiB: `queue/max_sectors_kb`.
+    pub(crate) max_sectors_kb: u32,
+    /// Most segments in one request: `queue/max_segments`.
+    pub(crate) max_segments: u32,
+    /// Sectors between boundaries that no request crosses, 0 for none: `queue/chunk_sectors`.
+    pub(crate) chunk_sectors: u32,
+    /// The device's first sector on the disk that owns the queue: a partition's `start`, else 0.
+    pub(crate) start_sector: u64,
+}
+
+/// Reads the queue limits of the block device `file` from `/sys/dev/block/<major>:<minor>`.
+pub(crate) fn queue_limits(file: &File) -> io::Result<QueueLimits> {
+    let device = file.metadata()?.rdev();
+    let path = format!(
+        "/sys/dev/block/{}:{}",
+        libc::major(device),
+        libc::minor(device)
+    );
+    queue_limits_at(Path::new(&path)).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("read the queue limits of the backing device at {path}: {error}"),
+        )
+    })
+}
+
+/// Reads the queue limits of the sysfs device directory `device`. A partition has no queue of its
+/// own: the queue of its disk applies, from the partition's start.
+fn queue_limits_at(device: &Path) -> io::Result<QueueLimits> {
+    let (queue, start_sector) = if device.join("partition").exists() {
+        (
+            device.join("../queue"),
+            sysfs_number(&device.join("start"))?,
+        )
+    } else {
+        (device.join("queue"), 0)
+    };
+    let small = |name: &str| {
+        u32::try_from(sysfs_number(&queue.join(name))?)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "queue limit exceeds u32"))
+    };
+    Ok(QueueLimits {
+        max_sectors_kb: small("max_sectors_kb")?,
+        max_segments: small("max_segments")?,
+        chunk_sectors: small("chunk_sectors")?,
+        start_sector,
+    })
+}
+
+fn sysfs_number(path: &Path) -> io::Result<u64> {
+    std::fs::read_to_string(path)?
+        .trim()
+        .parse()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "sysfs value is not a number"))
+}
+
 /// `BLKDISCARD` from `linux/fs.h`: `_IO(0x12, 119)`. The libc crate doesn't define it.
 const BLKDISCARD: libc::Ioctl = 0x1277;
 
@@ -207,4 +266,70 @@ fn seek(file: &File, offset: u64, whence: libc::c_int) -> io::Result<Option<u64>
         return Ok(None);
     }
     Err(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sysfs-shaped tree: `disk/queue/*` and the partition `disk/part`.
+    struct FakeSysfs(std::path::PathBuf);
+
+    impl FakeSysfs {
+        fn new() -> io::Result<Self> {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_nanos();
+            let root =
+                std::env::temp_dir().join(format!("queue-limits-{}-{nonce}", std::process::id()));
+            std::fs::create_dir_all(root.join("disk/queue"))?;
+            std::fs::create_dir_all(root.join("disk/part"))?;
+            for (name, value) in [
+                ("max_sectors_kb", "512\n"),
+                ("max_segments", "129\n"),
+                ("chunk_sectors", "0\n"),
+            ] {
+                std::fs::write(root.join("disk/queue").join(name), value)?;
+            }
+            std::fs::write(root.join("disk/part/partition"), "3\n")?;
+            std::fs::write(root.join("disk/part/start"), "6397952\n")?;
+            Ok(Self(root))
+        }
+    }
+
+    impl Drop for FakeSysfs {
+        fn drop(&mut self) {
+            // Test cleanup is best-effort because Drop cannot report errors.
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_disk_reads_its_own_queue_and_a_partition_its_disk_queue_from_its_start() -> io::Result<()>
+    {
+        let sysfs = FakeSysfs::new()?;
+        let disk = QueueLimits {
+            max_sectors_kb: 512,
+            max_segments: 129,
+            chunk_sectors: 0,
+            start_sector: 0,
+        };
+        assert_eq!(queue_limits_at(&sysfs.0.join("disk"))?, disk);
+        assert_eq!(
+            queue_limits_at(&sysfs.0.join("disk/part"))?,
+            QueueLimits {
+                start_sector: 6_397_952,
+                ..disk
+            }
+        );
+        std::fs::write(sysfs.0.join("disk/queue/max_segments"), "many\n")?;
+        let error = queue_limits_at(&sysfs.0.join("disk")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        std::fs::write(sysfs.0.join("disk/queue/max_segments"), "129\n")?;
+        std::fs::remove_file(sysfs.0.join("disk/queue/chunk_sectors"))?;
+        let error = queue_limits_at(&sysfs.0.join("disk/part")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        Ok(())
+    }
 }

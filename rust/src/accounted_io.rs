@@ -12,6 +12,9 @@ pub(crate) const READ_BATCH_BLOCKS: usize = 64;
 pub(crate) mod fault_plan;
 #[cfg(test)]
 pub(crate) mod fsync01;
+pub(crate) mod split;
+
+pub(crate) use split::WriteLimits;
 
 struct ExactIo {
     ring: Option<IoUring>,
@@ -48,6 +51,8 @@ impl ExactIo {
 
 pub(super) struct BackingIo {
     exact: ExactIo,
+    /// The largest write the backing accepts as one request; see `split`.
+    pub(crate) write_limits: WriteLimits,
     /// Set only after a successful FSYNC-01 baseline. Any unretained mutation invalidates it.
     pub(crate) records_only: bool,
     accounting: Option<Writer>,
@@ -76,6 +81,7 @@ impl BackingIo {
                 #[cfg(test)]
                 lost_writeback: None,
             },
+            write_limits: WriteLimits::UNSPLIT,
             accounting,
             records_only: false,
             mapping_io: crate::format_v4::metrics::MappingIo::default(),

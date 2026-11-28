@@ -13,7 +13,7 @@ use super::{
 use crate::{
     AlignedBlock, BLOCK_SIZE, BackingKind, ReleaseIovecs, ReleaseStats, ReleaseTrigger,
     VolumeOpenOptions, WriteBackBuffer,
-    accounted_io::BackingIo,
+    accounted_io::{BackingIo, WriteLimits},
     invalid_data, invalid_input, io_accounting,
     mapping_cache::{ENTRIES_PER_PAGE, Snapshot},
     payload_checksum, read_block_exact,
@@ -102,6 +102,9 @@ pub(crate) fn open_with_io(
     options.validate()?;
     let (backing, actual_backing_blocks, backing_kind, claim) = storage::open_backing(path)?;
     let mut backing_io = make_io()?;
+    if backing_kind == BackingKind::BlockDevice {
+        backing_io.write_limits = WriteLimits::from_queue(crate::backing::queue_limits(&backing)?);
+    }
     let loaded = checkpoint_load::load(
         &mut backing_io,
         &backing,
