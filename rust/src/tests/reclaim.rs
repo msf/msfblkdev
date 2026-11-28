@@ -1069,10 +1069,9 @@ fn active_cleaner_stalls_without_net_gain_until_a_segment_of_user_writes() -> io
     volume.close()
 }
 
-/// Below the victim floor, idle cleaning can start no victim, but the active cleaner can: it may
-/// spend the reserve, as pressure cleaning does (BUG-PERF-2). Once it stops gaining or finds
-/// nothing to start, it pauses instead of scanning every segment on every tick, and one segment
-/// of user writes ends the pause.
+/// Below the victim floor the active cleaner still starts victims: it may spend the reserve
+/// (BUG-PERF-2). Once it stops gaining or finds nothing to start, it pauses instead of scanning
+/// every segment on every tick, and one segment of user writes ends the pause.
 #[test]
 fn active_cleaner_starts_victims_below_the_victim_floor_then_pauses() -> io::Result<()> {
     // 400 segments of 64 blocks: this fill leaves fewer free segments than a victim start needs.
@@ -1094,12 +1093,6 @@ fn active_cleaner_starts_victims_below_the_victim_floor_then_pauses() -> io::Res
     let free = volume.log.segments.allocatable_count();
     assert!(volume.active_cleaner(), "the latch is on: {free} free");
     assert!(free < volume.victim_floor(), "{free} free");
-    drain(&mut volume, SelectionMode::Idle, MAXIMUM_STEPS)?;
-    assert_eq!(
-        volume.reclaim_stats().victims_selected,
-        0,
-        "idle cleaning keeps the reserve and starts nothing"
-    );
     let mut last = MaintenanceStep::Idle;
     for _ in 0..MAXIMUM_STEPS {
         last = volume.maintain(SelectionMode::Active)?;
@@ -1176,5 +1169,39 @@ fn writes_wait_for_the_active_cleaner_instead_of_cleaning_under_pressure() -> io
         lowest_free > volume.reserve.segments,
         "free space stayed above the reserve: lowest {lowest_free}"
     );
+    volume.close()
+}
+
+/// An idle log below the victim floor still compacts: idle cleaning may spend the reserve, so it
+/// starts victims that are a quarter dead and frees segments. It used to keep the reserve, and an
+/// idle log whose active cleaner had paused stayed at the floor until the next writes.
+#[test]
+fn idle_cleaning_compacts_a_log_below_the_victim_floor() -> io::Result<()> {
+    // 400 segments of 64 blocks; bounded drain steps as in the other idle tests.
+    const VOLUME_BLOCKS: u32 = 22_000;
+    const MAXIMUM_STEPS: usize = 5000;
+    let backing = TemporaryBacking::new()?;
+    format_segments(&backing, VOLUME_BLOCKS, 400, WRAP_SEGMENT_BLOCKS)?;
+    let mut volume = open_live_with_options(&backing.0, options(64))?;
+    // The writes build the log under test; they must not clean it.
+    volume.unthrottle_writes();
+    for lba in 0..VOLUME_BLOCKS {
+        volume.write_block(lba, &value(lba))?;
+    }
+    // Overwrite every other block of the oldest segments: they end half dead.
+    let mut lba = 0;
+    while volume.log.segments.allocatable_count() >= volume.victim_floor() {
+        volume.write_block(lba, &value(lba + 1))?;
+        lba += 2;
+    }
+    volume.flush()?;
+    let before = volume.log.segments.allocatable_count();
+    assert!(before < volume.victim_floor(), "{before} free");
+    drain(&mut volume, SelectionMode::Idle, MAXIMUM_STEPS)?;
+    let stats = volume.reclaim_stats();
+    assert!(stats.victims_selected > 0, "{stats:?}");
+    assert_eq!(stats.pressure_steps, 0, "{stats:?}");
+    let after = volume.log.segments.allocatable_count();
+    assert!(after > before, "free segments {before} -> {after}");
     volume.close()
 }

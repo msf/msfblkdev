@@ -19,9 +19,8 @@ pub enum SelectionMode {
     /// Nothing waits: prefer old, mostly dead segments by `(1 - u) * age / (1 + u)`.
     Idle,
     /// The active cleaner runs between requests: take the segment with the fewest live blocks.
-    /// A victim starts only when its copies and two publications fit above the reserve, so the
-    /// reserve stays for pressure cleaning. A full log may hold no segment that is a quarter
-    /// dead, so any victim that frees more than its copy overhead qualifies.
+    /// A full log may hold no segment that is a quarter dead, so any victim that frees more than
+    /// its copy overhead qualifies.
     Active,
 }
 

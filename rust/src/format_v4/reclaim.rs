@@ -15,8 +15,10 @@
 //! - **Active** turns on when free segments fall a few segments above the throttle floor
 //!   (`scheduler::ActiveWatermarks`) and runs until the stop threshold. It starts late on
 //!   purpose: the longer overwrites run first, the more dead blocks each victim holds. It takes
-//!   the emptiest victim and may spend the reserve, because one victim is cleaned at a time and
-//!   user admission never takes the reserve.
+//!   the emptiest victim.
+//!
+//! Every mode may spend the reserve, because one victim is cleaned at a time and user admission
+//! never takes the reserve (`Volume::can_start_victim`).
 //!
 //! Active cleaning gets the writer's time in two ways:
 //!

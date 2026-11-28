@@ -482,10 +482,10 @@ impl Volume {
     }
 
     /// Whether `copy_blocks` on the Relocation head and `publications` worst-case checkpoints
-    /// fit the Relocation head's room plus the allocatable segments, leaving `keep_segments`
-    /// untouched. Publications are counted at their reserve size because the copies themselves
-    /// dirty mapping pages and enlarge the publications that must follow them.
-    fn maintenance_fits(&self, copy_blocks: u64, publications: u64, keep_segments: u32) -> bool {
+    /// fit the Relocation head's room plus the allocatable segments. Publications are counted at
+    /// their reserve size because the copies themselves dirty mapping pages and enlarge the
+    /// publications that must follow them.
+    fn maintenance_fits(&self, copy_blocks: u64, publications: u64) -> bool {
         let geometry = self.log.geometry;
         let writable = u64::from(geometry.blocks_per_segment - 1);
         let room_relocation = u64::from(self.log.head(HeadId::Relocation).room(geometry));
@@ -493,8 +493,7 @@ impl Volume {
             .saturating_sub(room_relocation)
             .div_ceil(writable);
         let publication_segments = publications * u64::from(self.reserve.publication_segments);
-        copy_segments + publication_segments + u64::from(keep_segments)
-            <= u64::from(self.log.segments.allocatable_count())
+        copy_segments + publication_segments <= u64::from(self.log.segments.allocatable_count())
     }
 
     /// Whether one publication of the current dirty set fits the User head's room plus the
@@ -534,8 +533,8 @@ impl Volume {
             + 2
     }
 
-    /// Free segments that let idle cleaning start any victim: a worst-case relocation and two
-    /// publications on top of the reserve it leaves alone (see `can_start_victim`).
+    /// Free segments that let any victim start without spending the reserve: a worst-case
+    /// relocation and two publications on top of it.
     #[cfg(test)]
     pub(crate) fn victim_floor(&self) -> u32 {
         self.reserve.segments
@@ -544,23 +543,18 @@ impl Volume {
     }
 
     /// Whether relocating `victim` and then publishing twice fits the space left, so that a
-    /// started victim can always be released (the progress contract). Idle cleaning also
-    /// leaves the foreground reserve alone, so it can never push a write into `ENOSPC`.
+    /// started victim can always be released (the progress contract).
     ///
-    /// Pressure and active victims may spend the reserve. That keeps the contract: user
-    /// admission never takes the reserve, the reserve holds the copies and two publications of
-    /// one worst-case victim, and one victim is cleaned at a time. So writes admitted while a
-    /// victim is cleaned can take at most the free space above the reserve, and the victim
-    /// still fits. Before, the active cleaner kept the reserve too: once free space fell below
-    /// the victim floor it could start no victim, and only pressure cleaning ran (BUG-PERF-2).
-    pub(crate) fn can_start_victim(&self, victim: u32, mode: SelectionMode) -> bool {
+    /// Every mode may spend the reserve. That keeps the contract: user admission never takes
+    /// the reserve, the reserve holds the copies and two publications of one worst-case victim,
+    /// and one victim is cleaned at a time. So writes admitted while a victim is cleaned take at
+    /// most the free space above the reserve, and the victim still fits. Idle and active
+    /// cleaning used to keep the reserve: below the victim floor they could start no victim, so
+    /// only pressure cleaning ran under load (BUG-PERF-2), and an idle log stayed at the floor.
+    pub(crate) fn can_start_victim(&self, victim: u32) -> bool {
         let live = self.log.segments.live_blocks(victim);
         let copies = u64::from(live) + copy_overhead_blocks(live, self.reserve.relocation_batch);
-        let keep = match mode {
-            SelectionMode::Pressure | SelectionMode::Active => 0,
-            SelectionMode::Idle => self.reserve.segments,
-        };
-        self.maintenance_fits(copies, 2, keep)
+        self.maintenance_fits(copies, 2)
     }
 
     fn maintain_step(&mut self, mode: SelectionMode) -> Result<MaintenanceStep, MaintenanceError> {
@@ -623,7 +617,7 @@ impl Volume {
                 // cleaner reports, so this is not the all-live case yet.
                 Ok(MaintenanceStep::Waiting)
             }
-            Selection::Victim(victim) if !self.can_start_victim(victim, mode) => {
+            Selection::Victim(victim) if !self.can_start_victim(victim) => {
                 // Copies would eat into the space the freeing publications need.
                 self.rest()
             }

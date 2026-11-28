@@ -1132,7 +1132,8 @@ impl<'c> Maintenance<'c> {
             (false, false) => self.due_ticks += 1,
         }
         // Once on, the active cleaner runs without stopping until free space reaches its stop
-        // threshold, in idle gaps too: idle cleaning keeps the reserve and could start no victim.
+        // threshold, in idle gaps too: it takes the emptiest victims, idle cleaning only those a
+        // quarter dead.
         let mode = if active {
             SelectionMode::Active
         } else {
