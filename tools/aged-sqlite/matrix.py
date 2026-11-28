@@ -63,7 +63,7 @@ VARIANTS = {
 }
 
 # Zen 5 cores 0-3 (threads n and n+12 share a core) run what is measured; Zen 5c cores 4-11, on
-# their own L3, run the harness and its helpers (mkfs, sqlite3, blkctl samples).
+# their own L3, run the harness and its helpers (mkfs, sqlite3, msfblkctl samples).
 HARNESS_CPUS = "4-11"
 DAEMON_CPUS = "2,3"
 CLIENT_CPUS = "0,1"            # go-ycsb with SQLite or RocksDB inside, fio

@@ -1,9 +1,9 @@
-"""How each run evolves: throughput and latency over time, and the backing's blkctl state per phase.
+"""How each run evolves: throughput and latency over time, and the backing's msfblkctl state per phase.
 
 Reads only files a run already wrote:
 - YCSB clients: <phase>-series.csv, one row per second and operation type (go-ycsb timestamps).
 - fio: observe/<phase>/iostat.txt, the 1-second device view of ublkbN (fio keeps no per-second log).
-- blkctl.jsonl: the parsed `blkctl info --blocks` after the load and after each window.
+- blkctl.jsonl: the parsed `msfblkctl info --blocks` after the load and after each window.
 
 The time axis starts at the first aging phase (calibration). The load is left out: it inserts
 data and is not part of the steady state that the windows measure.
@@ -167,13 +167,13 @@ def section(runs: list[dict], color_of: dict[str, str], client: str) -> str:
         titles = ("Throughput over time", "ops/s", "Write p99 over time (mean of per-second p99)", "µs")
     charts = [line_chart(titles[0], f"{titles[1]}, {BUCKET_SECONDS} s mean", [run[0] for run in lines]),
               line_chart(titles[2], titles[3], [run[1] for run in lines]),
-              line_chart("Dead space after each phase (blkctl)", "MiB", [run[2] for run in lines],
+              line_chart("Dead space after each phase (msfblkctl)", "MiB", [run[2] for run in lines],
                          "phase: 0 load, 1 calibration, 2+ windows"),
-              line_chart("Free space after each phase (blkctl)", "MiB", [run[3] for run in lines],
+              line_chart("Free space after each phase (msfblkctl)", "MiB", [run[3] for run in lines],
                          "phase: 0 load, 1 calibration, 2+ windows")]
     links = "".join(blkctl_links(run) for run in runs)
     return (f'<h3>How the runs evolve</h3><div class=charts>{"".join(f"<div>{c}</div>" for c in charts if c)}'
-            f"</div><details><summary>blkctl snapshots per run</summary><table>"
+            f"</div><details><summary>msfblkctl snapshots per run</summary><table>"
             f"<tr><th>Run</th><th>After each phase</th><th>Closed backing</th></tr>{links}</table></details>")
 
 

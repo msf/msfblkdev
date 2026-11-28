@@ -3,7 +3,7 @@
 Authored by LLM. Run this opt-in test as the normal user inside the [disposable fault-lab guest](../README.md). It needs a real ublk device, a build with `test-failpoints`, and QEMU's FUSE export and QMP `blockdev-reopen`. Set `SCRATCH` to a writable directory on the guest's separate ext4 test disk. Set `DEVICE` to the device that backs that filesystem. Keep the evidence directory on the guest OS filesystem. From the repository root:
 
 ```sh
-(cd rust && cargo build --locked --features test-failpoints --bin block-storage-ublk --example adr05-engine)
+(cd rust && cargo build --locked --features test-failpoints --bin msfblkd --example adr05-engine)
 out=$(mktemp -d /var/tmp/live-b-results.XXXXXX)
 timeout -k 5s 90s python3 -u tools/adr05-fault-lab/live/checkpoint_b.py \
   "${SCRATCH:?}" "${DEVICE:?}" rust/target/debug "$out/evidence" >"$out/run.txt" 2>&1

@@ -282,7 +282,7 @@ impl Writer {
 /// One admitted operation. Its mutable writer borrow prevents a second admission.
 ///
 /// ```compile_fail
-/// # use block_storage::io_accounting::{Operation, Writer};
+/// # use msfblk::io_accounting::{Operation, Writer};
 /// # fn example(writer: &mut Writer) -> std::io::Result<()> {
 /// let pending = writer.begin(Operation::Flush)?;
 /// let other = writer.begin(Operation::Flush)?; // writer is still borrowed

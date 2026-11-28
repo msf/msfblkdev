@@ -13,7 +13,7 @@ pub(super) fn preflight(paths: &Paths, timeout: Duration) -> io::Result<Prefligh
         .current_exe
         .parent()
         .ok_or_else(|| io::Error::other("lab executable has no parent"))?
-        .join("block-storage-ublk");
+        .join("msfblkd");
     let metadata = fs::symlink_metadata(&daemon).map_err(|error| {
         io::Error::new(
             error.kind(),

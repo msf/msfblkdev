@@ -1,4 +1,4 @@
-# ADR-11 blkctl: volume inspection and offline check
+# ADR-11 msfblkctl: volume inspection and offline check
 
 Date: 2026-11-25. Revised: 2026-11-26.
 Author: Miguel Filipe. Authored by LLM, reviewed by human.
@@ -29,15 +29,15 @@ We build:
 
 - `open_readonly()` in the engine: reads one checkpoint into a view. It never writes and claims nothing.
 - `open_live()` in the engine: today's `open` family, renamed. It takes ownership of the backing, recovers and serves requests.
-- `blkctl info`: validates the key metadata and prints the view. It is fast and safe on a live backing.
-- `blkctl check`: verifies every checksum and reference in every non-free segment. It targets an offline backing.
+- `msfblkctl info`: validates the key metadata and prints the view. It is fast and safe on a live backing.
+- `msfblkctl check`: verifies every checksum and reference in every non-free segment. It targets an offline backing.
 
-`blkctl` is a new binary in the `rust` crate. It parses arguments by hand and adds no dependency.
+`msfblkctl` is a new binary in the `rust` crate. It parses arguments by hand and adds no dependency.
 Both commands accept a regular file or a block device. Nothing here changes the on-disk format.
 
 ```text
-blkctl info  [--segments] [--blocks] [-v] [--color=auto|always|never] <backing>
-blkctl check [-v] [--color=auto|always|never] <backing>
+msfblkctl info  [--segments] [--blocks] [-v] [--color=auto|always|never] <backing>
+msfblkctl check [-v] [--color=auto|always|never] <backing>
 ```
 
 A root is one of the two checkpoint descriptors, green or blue (ADR-08).
@@ -152,7 +152,7 @@ root's checkpoint LSN, even if the writer published in the meantime.
 
 `info` claims nothing, so `open_live()`'s ownership doesn't block it.
 
-### What does `blkctl info` print?
+### What does `msfblkctl info` print?
 
 `info` validates what it reads: both descriptors (checksums, identity, geometry and agreement
 between the pair) and every index, mapping and segment table page of the selected root. It doesn't
@@ -161,7 +161,7 @@ read payloads.
 Illustrative output for a 128 MiB volume on 185 MiB of regular-file backing:
 
 ```text
-$ blkctl info disk.img
+$ msfblkctl info disk.img
 volume     3f9a1c075e2b40d1   format 4   block 4 KiB
 backing    disk.img   regular file
 
@@ -228,7 +228,7 @@ Used, live, metadata, dead and free follow
    20  free                      -       0      -      -      -      0
 ```
 
-### What does `blkctl check` verify?
+### What does `msfblkctl check` verify?
 
 `check` is the structural checker that ADR-05 asks for. It shares the record codecs and
 `Geometry` with the engine. It doesn't call recovery, `Segments`, `MappingIndex` or the cleaner,
@@ -289,8 +289,8 @@ The code lives in these files:
 
 - `rust/src/backing.rs`: backing kind, the ownership claims and the `SEEK_DATA` walk.
 - `rust/src/format_v4/readonly.rs`: `open_readonly()` and `VolumeView`.
-- `rust/src/format_v4/check.rs`: the checker behind `blkctl check`.
-- `rust/src/bin/blkctl.rs`: argument parsing and output.
+- `rust/src/format_v4/check.rs`: the checker behind `msfblkctl check`.
+- `rust/src/bin/msfblkctl.rs`: argument parsing and output.
 
 Ownership. `open_live()` claims a regular file with `flock(LOCK_EX | LOCK_NB)` and a block device
 with `O_EXCL`, before recovery. The claim is released with `LOCK_UN` when the
@@ -303,14 +303,14 @@ nothing.
 
 `open_readonly()` reuses the engine's checkpoint loader (`checkpoint_load::load_candidate`) for the
 walk and the replay walker for the tail summary. It returns `InvalidData` when no root validates, `InvalidInput` when the backing isn't a
-format-4 backing, and `ErrorKind::Other` after three restarts. `blkctl info` maps `InvalidData` to
+format-4 backing, and `ErrorKind::Other` after three restarts. `msfblkctl info` maps `InvalidData` to
 exit 4 and every other error to exit 8. `VolumeView` also has `totals()`, which derives the
 used, live, metadata, dead and free counts in one place for `info` and the tests.
 
 `check` reads with `pread` on an `O_DIRECT` descriptor. It reports each finding through a callback,
 so it holds no list of findings. Its memory grows with the selected root's mapped blocks (16 bytes
 each) and with the referenced metadata pages. These choices refine the rules in
-[What does `blkctl check` verify?](#what-does-blkctl-check-verify):
+[What does `msfblkctl check` verify?](#what-does-msfblkctl-check-verify):
 
 - A segment's link slot is the block after its last record. A head can close a segment early when a
   metadata batch doesn't fit, so the `SegmentLink` isn't always the last block of the segment.
@@ -321,9 +321,9 @@ each) and with the referenced metadata pages. These choices refine the rules in
   segment that the root records as free or pending-free. A damaged metadata record at the end of
   the tail is an error, because replay fails on it. A damaged data footer there ends the tail.
 
-The filesystem lab runs `blkctl info` and `blkctl check` after each clean daemon stop of the ext4,
+The filesystem lab runs `msfblkctl info` and `msfblkctl check` after each clean daemon stop of the ext4,
 XFS and SQLite runs, and it fails the run if either exits nonzero. `make test-compaction-small`
-prints `blkctl info --segments` and runs `blkctl check` on its closed backing.
+prints `msfblkctl info --segments` and runs `msfblkctl check` on its closed backing.
 
 What we tested, on 2026-11-26 with tmpfs backing on Linux 7.0:
 
@@ -331,7 +331,7 @@ What we tested, on 2026-11-26 with tmpfs backing on Linux 7.0:
   `rust/src/tests/inspection.rs`. The live-writer test runs `open_readonly()` in a loop against
   a writer that publishes every 339 blocks. A second test overwrites the selected root from a
   hook inside the walk and requires exactly one restart.
-- The exit codes of both commands, in `rust/tests/blkctl.rs`.
+- The exit codes of both commands, in `rust/tests/msfblkctl.rs`.
 - `make test-compaction-small` and the ext4, XFS, SQLite/ext4 and SQLite/XFS lab runs: all 361
   `check` runs after a clean stop found no errors.
 - A manual run against a serving daemon: `info` ran during 1.2 GiB of overwrites without
@@ -368,8 +368,8 @@ target, but we haven't measured it (`rust/examples/checkpoint_load_bench.rs` rep
 ## Next steps
 
 1. Done: rename the `open` family to `open_live` and add `open_readonly()` with the walk above.
-2. Done: add `blkctl info` and `--segments`, with the tests above.
-3. Done: add `blkctl check`.
+2. Done: add `msfblkctl info` and `--segments`, with the tests above.
+3. Done: add `msfblkctl check`.
 4. Measure `info` on a fully mapped 500 GiB volume on local NVMe.
 5. Done: run both commands on a block-device backing.
 

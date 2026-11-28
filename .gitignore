@@ -2,6 +2,7 @@
 /tools/sqlite/__pycache__/
 /ublksrv/
 /rust/target/
+/bin/
 /evidence/*.log
 /evidence/sqlite-*/
 /evidence/test-all-*

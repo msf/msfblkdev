@@ -177,7 +177,7 @@ def run_daemon(work, save, image, case, qmp, daemon, gate):
 
 
 def run_case(scratch, save, case, binaries):
-    helper, daemon = binaries/'examples/adr05-engine', binaries/'block-storage-ublk'
+    helper, daemon = binaries/'examples/adr05-engine', binaries/'msfblkd'
     work = Path(tempfile.mkdtemp(prefix=f'live-b-{case}-', dir=scratch))
     save.mkdir()
     print('case', case, 'fixture', work, 'evidence', save, flush=True)

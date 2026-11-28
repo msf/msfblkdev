@@ -1007,14 +1007,14 @@ The code before the spike (read from source, not measured):
 
 | Fact | Location |
 |---|---|
-| One queue, queue depth 1 | `block-storage-ublk.rs`:36-37 |
-| `max_sectors` is 8, so the maximum request is 4 KiB | `block-storage-ublk.rs`:319 |
-| `IO_BUFFER_BYTES` served as logical block size, maximum request size and capacity unit | `block-storage-ublk.rs`:33,310,319 |
-| The device advertises `UBLK_ATTR_VOLATILE_CACHE`, so the kernel already sends FLUSH where it needs durability | `block-storage-ublk.rs`:317 |
+| One queue, queue depth 1 | `msfblkd.rs`:36-37 |
+| `max_sectors` is 8, so the maximum request is 4 KiB | `msfblkd.rs`:319 |
+| `IO_BUFFER_BYTES` served as logical block size, maximum request size and capacity unit | `msfblkd.rs`:33,310,319 |
+| The device advertises `UBLK_ATTR_VOLATILE_CACHE`, so the kernel already sends FLUSH where it needs durability | `msfblkd.rs`:317 |
 | Each `write_block` built one 8 KiB record (4 KiB payload + 4 KiB footer) with one `writev` and one `submit_and_wait`: two syscalls and 2× bytes per 4 KiB write | `lib.rs`:203-275 |
 | `write_block` zero-initialized an 8 KiB stack record; `read_block` zero-initialized a 4 KiB stack block | `lib.rs`:177,230-232 |
 | The decoder accepted up to 338 payloads under one footer; no writer produced more than one | record format, recovery path |
-| `flush()` was a bare `fsync`; FUA was rejected | `lib.rs`:137-151, `block-storage-ublk.rs`:1290 |
+| `flush()` was a bare `fsync`; FUA was rejected | `lib.rs`:137-151, `msfblkd.rs`:1290 |
 | The checkpoint interval was 64 MiB of log; the body wrote 384 KiB in 96 separate submit-and-wait operations | `checkpoint.rs`:17,50-167 |
 
 **Change A, wide request path.** Split `IO_BUFFER_BYTES` into `LOGICAL_BLOCK_BYTES` (4096, the
@@ -1137,7 +1137,7 @@ make test-ublk-fio
 ## Aged SQLite A/F
 
 **Current.** `tools/aged-sqlite/run.py` runs the [`aged-sqlite` case](#aged-sqlite) on one ublk
-device. It records throughput, latency, write amplification and `blkctl info` samples. With
+device. It records throughput, latency, write amplification and `msfblkctl info` samples. With
 `PROFILE=1` it also records a perf profile of the daemon. Use it to qualify aging and to find CPU
 bottlenecks in the daemon.
 
@@ -1200,7 +1200,7 @@ formats with `--min-logical-fill-factor 90`. Change it with `--min-logical-fill`
    includes only the run phases.
 8. Checks the database (`PRAGMA integrity_check`, record count), the mount (no read-only remount),
    unmounts, runs `e2fsck -f -n` or `xfs_repair -n`, stops the daemon, and runs
-   `blkctl info --segments` and `blkctl check`.
+   `msfblkctl info --segments` and `msfblkctl check`.
 9. Serves the backing again, mounts it and checks the database again.
 
 The harness differs from the plan in these ways:
@@ -1232,7 +1232,7 @@ workload writes less than 2 KiB to the device per operation. The harness sets
 | Latency | p50, p99, p99.9, p99.99 and maximum for each operation type and phase in `summary.json`; one row per second and operation type in `<phase>-series.csv`. `--keep-latency-csv` keeps go-ycsb's raw csv. |
 | Write amplification | Backing write bytes from the I/O ledger divided by device write bytes from `/sys/block/ublkbN/stat`. The kernel counts write-zeroes requests as device writes. |
 | Samples, every 30 s | `samples.jsonl`: device and medium counters, daemon CPU ticks, RSS and threads, and filesystem used bytes. These read only sysfs, `/proc` and the ledger. |
-| Backing state, between windows | `blkctl.jsonl` and `blkctl/<phase>.txt`: the parsed `blkctl info --blocks` (used, live, metadata, dead, free, segment states) after the load and after each window. It reads the backing for seconds, so it never runs inside a measured window. Its counts lag by up to one checkpoint interval ([ADR-11](../ADR-11-BLKCTL-INSPECTION-TOOL.md)). |
+| Backing state, between windows | `blkctl.jsonl` and `blkctl/<phase>.txt`: the parsed `msfblkctl info --blocks` (used, live, metadata, dead, free, segment states) after the load and after each window. It reads the backing for seconds, so it never runs inside a measured window. Its counts lag by up to one checkpoint interval ([ADR-11](../ADR-11-BLKCTL-INSPECTION-TOOL.md)). |
 | Daemon totals | The daemon's shutdown records (`request_totals`, `log_writes`, `reclaim_stats`, `space`) in `summary.json`. |
 | Profile | `perf.data` with frame-pointer call graphs and kernel stacks, and a flat profile in `perf-report.out`. |
 | Observation, every phase | `observe/<phase>/`: see [Find the limit while it runs](#find-the-limit-while-it-runs). |
@@ -1278,7 +1278,7 @@ counts implied 5–9 GHz, and its task-clock disagreed with schedstat and pidsta
 For a closer look during a run, use these from another terminal. They need root:
 
 ```sh
-P=$(pgrep -f 'block-storage-ublk serve')
+P=$(pgrep -f 'msfblkd serve')
 sudo offcputime-bpfcc -f -p $P 30 > offcpu.folded   # where daemon threads block, with stacks
 sudo runqlat-bpfcc -p $P 10 1                       # how long daemon threads wait for a CPU
 sudo biolatency-bpfcc -D 10 1                       # latency histogram per block device
@@ -1328,7 +1328,7 @@ Each client checks its data after aging and again after a restart:
 
 - **SQLite:** `PRAGMA integrity_check` and the record count.
 - **RocksDB:** `ldb checkconsistency` and the key count.
-- **fio:** none of its own. Our device still gets `blkctl check` and the restart.
+- **fio:** none of its own. Our device still gets `msfblkctl check` and the restart.
 
 dm-thin has no checksums, and our engine checksums every block. The `thin-integ` baselines put
 dm-integrity under the thin pool, in journal mode with crc32c on 4 KiB sectors: like ours, its
@@ -1366,16 +1366,16 @@ The runner:
 - Waits before each run until the measured CPUs are less than 5% busy over 5 s, then 30 s more.
   It doesn't use the load average: a task blocked in the kernel counts as load without using a CPU.
 - Pins measured processes to the Zen 5 cores: the daemon to CPUs 2 and 3, and the client
-  (go-ycsb with SQLite or RocksDB inside, or fio) to CPUs 0 and 1. The harness, `blkctl` samples, `mkfs` and `sqlite3` run
+  (go-ycsb with SQLite or RocksDB inside, or fio) to CPUs 0 and 1. The harness, `msfblkctl` samples, `mkfs` and `sqlite3` run
   on CPUs 4 to 11 (Zen 5c, a separate L3 cache).
 - Keeps passing runs when you start it again on the same `--out` directory.
 
 `report.html` has one section per benchmark: a table with a row per stack and a column per
 measure, and a bar chart per measure with a bar per stack. Under the bar charts, "How the runs evolve" has one
 line per run: throughput and write p99 in 10 s buckets from the start of aging (YCSB: go-ycsb's
-per-second series; fio: `iostat` on `ublkbN`), and dead and free space from the `blkctl`
+per-second series; fio: `iostat` on `ublkbN`), and dead and free space from the `msfblkctl`
 snapshot after each phase, with links to every snapshot and to the closed backing's
-`blkctl info --segments`.
+`msfblkctl info --segments`.
 
 To keep a matrix's results in Git, `tools/aged-sqlite/bundle.sh <matrix dir> docs/results/<name>`
 copies the small files (about 7 MB for 27 runs; no `perf.data`) and writes the report there. Each cell is the median of the passing

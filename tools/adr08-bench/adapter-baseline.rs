@@ -1,18 +1,18 @@
 // Baseline adapter: the pre-ADR-08 engine at 57d56cc (format 3). No reclamation exists, so
 // maintenance ticks are no-ops and the overwrite workloads end in ENOSPC once the log fills.
-use block_storage::{Volume, VolumeOpenOptions};
+use msfblk::{Volume, VolumeOpenOptions};
 
 const VERSION: &str = "baseline-57d56cc-format3";
 
 fn format_fixture(path: &Path, logical_bytes: u64, _backing_bytes: u64) -> io::Result<()> {
-    block_storage::format(path, logical_bytes)
+    msfblk::format(path, logical_bytes)
 }
 
 fn open_volume(path: &Path, heap_total_bytes: Option<u64>) -> io::Result<Volume> {
     // Format 3 has no total heap budget; the cache budget is the only bounded share. Give it
     // the requested total minus the write buffer so the comparison is not unfair to it.
     let cache_budget_bytes = heap_total_bytes.map(|total| total.saturating_sub(4 << 20).max(1 << 20));
-    block_storage::open_with_options(
+    msfblk::open_with_options(
         path,
         VolumeOpenOptions {
             write_buffer_bytes: 4 << 20,

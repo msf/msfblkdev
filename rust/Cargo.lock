@@ -184,18 +184,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1d084b0137aaa901caf9f1e8b21daa6aa24d41cd806e111335541eff9683bd6"
 
 [[package]]
-name = "block-storage"
-version = "0.0.0"
-dependencies = [
- "hashbrown",
- "io-uring",
- "libc",
- "libublk",
- "serde_json",
- "xxhash-rust",
-]
-
-[[package]]
 name = "blocking"
 version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -527,6 +515,18 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "msfblk"
+version = "0.0.0"
+dependencies = [
+ "hashbrown",
+ "io-uring",
+ "libc",
+ "libublk",
+ "serde_json",
+ "xxhash-rust",
+]
 
 [[package]]
 name = "nom"

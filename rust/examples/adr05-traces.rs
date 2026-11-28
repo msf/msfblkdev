@@ -1,5 +1,5 @@
 //! Client for tools/adr05-fault-lab/traces/run.py. No failpoints or engine internals.
-use block_storage::{
+use msfblk::{
     FormatOptions, Volume, VolumeOpenOptions, format_with_options, open_live_with_options,
 };
 use std::{env, fs, io, path::Path, time::Duration};

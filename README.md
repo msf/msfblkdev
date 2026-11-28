@@ -20,7 +20,7 @@ The table shows how much of each ADR is in the code. The percentages are estimat
 | [08](ADR-08-SEGMENTED-LOG-AND-SPACE-RECLAMATION.md) | Segmented log and space reclamation | ~90%, released in v2.0 | Open: aged SQLite A/F; crash tests for the existing discard and windowed-recovery failpoints. Dropped: Delivery 0 simulator, one-head and multi-victim experiments, bounded selection scan. `BLKDISCARD` for block-device backing landed after v2.0. |
 | [09](ADR-09-RELOCATION-COMPRESSION.md) | Compression at relocation | **Not implemented** | Deferred draft. Format 4 already rejects the reserved record kind 6 and mapping bit 31. |
 | [10](ADR-10-WORKBENCH-TESTS-AND-REPORTS.md) | Workbench tests and reports | ~70% | Done: reporting CLI, test matrix, pinned tool recipes, KVM boot probe, blockcheck checker library. Open: blockcheck device runs. Deferred: the comparison against LVM thin provisioning and LVM-VDO in memory-bounded VMs; the KVM boot probe is kept for it. Dropped: the v1.x historical comparison, the workbench layers (TMD-WORKBENCH). |
-| [11](ADR-11-BLKCTL-INSPECTION-TOOL.md) | `blkctl` volume inspection and offline check | ~90% | Done: `open_live` with its ownership claim, `open_readonly`, `blkctl info` and `blkctl check`, which the filesystem lab runs after each clean stop. Open: the 500 GiB `info` timing on NVMe. |
+| [11](ADR-11-BLKCTL-INSPECTION-TOOL.md) | `msfblkctl` volume inspection and offline check | ~90% | Done: `open_live` with its ownership claim, `open_readonly`, `msfblkctl info` and `msfblkctl check`, which the filesystem lab runs after each clean stop. Open: the 500 GiB `info` timing on NVMe. |
 
 Not implemented:
 
@@ -61,7 +61,7 @@ The open items, in priority order.
 - [ADR-09: compression at relocation](ADR-09-RELOCATION-COMPRESSION.md) is a deferred extension of ADR-08.
 - [ADR-10: workbench tests and reports](ADR-10-WORKBENCH-TESTS-AND-REPORTS.md) defines test goals, commands and KPIs.
 - [Benchmarking](docs/BENCHMARKING.md) is the single document for performance: how to run the benchmarks, the workloads and KPIs, the VM environment, the open plans and the recorded results.
-- [ADR-11: blkctl volume inspection and offline check](ADR-11-BLKCTL-INSPECTION-TOOL.md) defines the read-only open, the ownership claim of `open_live` and the `blkctl` tool.
+- [ADR-11: msfblkctl volume inspection and offline check](ADR-11-BLKCTL-INSPECTION-TOOL.md) defines the read-only open, the ownership claim of `open_live` and the `msfblkctl` tool.
 - [Distributed reliable block storage](DISTRIBUTED_RELIABLE_BLOCK_STORAGE.md) is a non-authoritative future design note. It is not an implementation plan.
 
 ## Rust API
@@ -75,7 +75,7 @@ formatted disposable images.
 The formatter requires the advertised logical size and the raw backing size. For example:
 
 ```sh
-block-storage-ublk format disk.img --size-mib 128 --prealloc-mib 185
+msfblkd format disk.img --size-mib 128 --prealloc-mib 185
 ```
 
 To use a block device as the backing, format it in place. The device's size is the raw size, so
@@ -83,10 +83,10 @@ To use a block device as the backing, format it in place. The device's size is t
 overwritten. A mounted or otherwise held device is refused.
 
 ```sh
-block-storage-ublk format /dev/vg0/blockvol --size-mib 102400 --block-device
+msfblkd format /dev/vg0/blockvol --size-mib 102400 --block-device
 ```
 
-`--min-logical-fill-factor` sets the minimum percent of the **logical** volume that must fit as live payload while leaving room for cleaning. It defaults to `100`: for the 128 MiB volume above, all 128 MiB must fit. The formatter tries 32, 16, then 8 MiB segments and picks the largest size that meets the requested fill. If none fits, it rejects the request before creating the image. The reported maximum logical fill is a sizing estimate, not a measured endurance guarantee. Format prints, in MiB, the logical and raw sizes, the segments, the spare space and the reserve: the free segments that writes never use, kept for cleaning and checkpoints. The reserve depends on the mapping cache, so the printed figure holds for the default serve options; `blkctl info` shows the same figure. The raw size sets the sparse file's length; it does not reserve that much free space on the host filesystem.
+`--min-logical-fill-factor` sets the minimum percent of the **logical** volume that must fit as live payload while leaving room for cleaning. It defaults to `100`: for the 128 MiB volume above, all 128 MiB must fit. The formatter tries 32, 16, then 8 MiB segments and picks the largest size that meets the requested fill. If none fits, it rejects the request before creating the image. The reported maximum logical fill is a sizing estimate, not a measured endurance guarantee. Format prints, in MiB, the logical and raw sizes, the segments, the spare space and the reserve: the free segments that writes never use, kept for cleaning and checkpoints. The reserve depends on the mapping cache, so the printed figure holds for the default serve options; `msfblkctl info` shows the same figure. The raw size sets the sparse file's length; it does not reserve that much free space on the host filesystem.
 
 The backing holds two checkpoint descriptors, then whole segments. New writes append on the user head. Relocated copies append on the relocation head. Both heads share one global LSN sequence.
 
@@ -236,15 +236,15 @@ backing keeps one request per write. `open_live` fails if it cannot read the lim
 `open_readonly` reads one checkpoint without writing or claiming, so it works while a daemon
 serves the backing. `check` takes a shared claim, so it refuses a backing that a live volume owns.
 
-## Inspect a backing with blkctl
+## Inspect a backing with msfblkctl
 
-`blkctl` reports the state of a format-4 backing and checks its integrity
-([ADR-11](ADR-11-BLKCTL-INSPECTION-TOOL.md)). Build it with `cargo build --release --bin blkctl`
-in `rust/`.
+`msfblkctl` reports the state of a format-4 backing and checks its integrity
+([ADR-11](ADR-11-BLKCTL-INSPECTION-TOOL.md)). Build it with `make bin`, which also builds
+`msfblkd` and links both release builds into `bin/`.
 
 ```sh
-blkctl info  [--segments] [--blocks] [-v] [--color=auto|always|never] <backing>
-blkctl check [-v] [--color=auto|always|never] <backing>
+msfblkctl info  [--segments] [--blocks] [-v] [--color=auto|always|never] <backing>
+msfblkctl check [-v] [--color=auto|always|never] <backing>
 ```
 
 `info` reads the newest valid checkpoint and prints the logical, mapped, provisioned and
@@ -265,7 +265,7 @@ backing; it exits 8 while a daemon or another `open_live` owns the backing.
 | 4 | A descriptor or page failed validation. The view still prints if one root is valid. | Errors found. |
 | 8 | Could not run: I/O error, not a format-4 backing, or the backing changed faster than the walk. | Could not run: I/O error, not a format-4 backing, or a live volume owns the backing. |
 
-The filesystem lab runs `blkctl info` and `blkctl check` after each clean daemon stop, and
+The filesystem lab runs `msfblkctl info` and `msfblkctl check` after each clean daemon stop, and
 `make test-compaction-small` runs them on its closed backing.
 
 ## Testing
@@ -333,12 +333,12 @@ no root and no spare disk. An outer daemon serves a tmpfs file as `/dev/ublkbN`,
 device is the backing under test: the daemon formats it with `--block-device`, and an inner
 daemon serves it. After a write burst, the test discards the whole inner volume with
 `blkdiscard`, as `fstrim` would. The idle inner daemon must then free segments and release them
-with `BLKDISCARD`, the outer volume must unmap them, and `blkctl check` must pass.
+with `BLKDISCARD`, the outer volume must unmap them, and `msfblkctl check` must pass.
 
 ### Aged SQLite benchmark
 
 `make bench-aged-sqlite` runs YCSB workload A or F against SQLite on ext4 or XFS on an aged 8 GiB
-device, and records throughput, latency, write amplification and `blkctl info` samples.
+device, and records throughput, latency, write amplification and `msfblkctl info` samples.
 `PROFILE=1` also records a perf profile of the daemon. It is operator-run and not part of
 `make test-all`. It needs the protocol-4 mount helper. See
 [Aged SQLite A/F](docs/BENCHMARKING.md#aged-sqlite-af).

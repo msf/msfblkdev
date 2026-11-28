@@ -49,7 +49,7 @@ enum Step {
     Verify,
     Unmount,
     Stop,
-    /// `blkctl info` and `blkctl check` on the offline backing (ADR-11).
+    /// `msfblkctl info` and `msfblkctl check` on the offline backing (ADR-11).
     Inspect(u8),
 }
 
@@ -150,7 +150,7 @@ struct Lab<'a> {
     mount_attempted: bool,
     executable: PathBuf,
     daemon_executable: PathBuf,
-    blkctl_executable: PathBuf,
+    msfblkctl_executable: PathBuf,
     evidence: &'a mut Evidence,
     sequence: usize,
     per_command: Duration,

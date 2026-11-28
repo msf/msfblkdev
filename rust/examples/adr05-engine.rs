@@ -1,5 +1,5 @@
 //! Guest client for tools/adr05-fault-lab/engine-checkpoint.py. No engine failpoints.
-use block_storage::{FormatOptions, format_with_options, open_live};
+use msfblk::{FormatOptions, format_with_options, open_live};
 use std::{env, fs::File, io, path::Path};
 
 const BLOCK: usize = 4096;

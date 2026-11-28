@@ -1,5 +1,5 @@
 //! Opt-in regression for premature ENOSPC on the formatter's 128/185 MiB geometry.
-use block_storage::{
+use msfblk::{
     DEFAULT_FORMAT_WRITE_BUFFER_BYTES, MonotonicClock, SelectionMode, Volume, VolumeOpenOptions,
     open_live_with_options,
 };
@@ -41,7 +41,7 @@ fn overwrites_at_full_logical_fill_survive_restart() -> io::Result<()> {
     // Make owns the private directory. The production formatter refuses existing paths.
     let dir = env::var_os("BLOCK_STORAGE_SMALL_FIXTURE").expect("run make test-compaction-small");
     let path = PathBuf::from(dir).join("backing.img");
-    let formatted = Command::new(env!("CARGO_BIN_EXE_block-storage-ublk"))
+    let formatted = Command::new(env!("CARGO_BIN_EXE_msfblkd"))
         .arg("format")
         .arg(&path)
         .args(["--size-mib", "128", "--prealloc-mib", "185"])

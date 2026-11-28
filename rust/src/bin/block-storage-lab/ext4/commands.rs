@@ -37,8 +37,8 @@ impl<'a> Lab<'a> {
         let binaries = executable
             .parent()
             .ok_or_else(|| io::Error::other("lab executable has no parent"))?;
-        let daemon_executable = binaries.join("block-storage-ublk");
-        let blkctl_executable = binaries.join("blkctl");
+        let daemon_executable = binaries.join("msfblkd");
+        let msfblkctl_executable = binaries.join("msfblkctl");
         let owned = OwnedTempDir::create(Path::new("/tmp"))?;
         let workload = match workload_mode {
             WorkloadMode::RealFiles => Workload::RealFiles,
@@ -70,7 +70,7 @@ impl<'a> Lab<'a> {
             mount_attempted: false,
             executable,
             daemon_executable,
-            blkctl_executable,
+            msfblkctl_executable,
             evidence,
             sequence: 0,
             per_command,
@@ -227,7 +227,7 @@ impl<'a> Lab<'a> {
         for binary in [
             self.executable.clone(),
             self.daemon_executable.clone(),
-            self.blkctl_executable.clone(),
+            self.msfblkctl_executable.clone(),
         ] {
             let metadata = fs::symlink_metadata(&binary)?;
             if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {

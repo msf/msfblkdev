@@ -238,7 +238,7 @@ def write_series(path: Path, per_second: dict[tuple[int, str], list[int]]) -> No
                              percentile(values, 0.99), values[-1]])
 
 
-# blkctl info --blocks prints counts of 4 KiB blocks, for example "  live   24676   73.5% of used".
+# msfblkctl info --blocks prints counts of 4 KiB blocks, for example "  live   24676   73.5% of used".
 BLKCTL_FIELD = re.compile(r"^\s{2}(used|live|metadata|dead|free|mapped)\s+(\d+)\b", re.MULTILINE)
 BLKCTL_SEGMENTS = re.compile(
     r"^segments\s+sealed (\d+)\s+pending-free (\d+)\s+open (\d+)\s+free (\d+)", re.MULTILINE)

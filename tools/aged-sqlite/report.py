@@ -195,7 +195,7 @@ def section(benchmark: str, plan: dict, cells: dict, runs: list[dict], matrix: P
 
 
 def evolution(benchmark: str, plan: dict, runs: list[dict], matrix: Path) -> str:
-    """Per-run time series and blkctl snapshots for one benchmark (timeline.py)."""
+    """Per-run time series and msfblkctl snapshots for one benchmark (timeline.py)."""
     color_of = {variant: COLORS[i % len(COLORS)] for i, variant in enumerate(plan["variants"])}
     passed = [{"name": run["name"], "variant": run["variant"], "dir": matrix / "runs" / run["name"],
                "write_operation": run["summary"]["facts"].get("write_operation", "UPDATE")}

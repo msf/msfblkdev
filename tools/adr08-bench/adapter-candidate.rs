@@ -1,6 +1,6 @@
 // Candidate adapter: the ADR-08 engine (format 4). Maintenance ticks follow the daemon's
 // scheduler: run when the maximum interval has passed, for at most one idle wait.
-use block_storage::{
+use msfblk::{
     DEFAULT_IDLE_WAIT, DEFAULT_MAXIMUM_INTERVAL, HeapBudgetOptions, Scheduler, SelectionMode,
     Volume, VolumeOpenOptions,
 };
@@ -8,11 +8,11 @@ use block_storage::{
 const VERSION: &str = "candidate-adr08-format4";
 
 fn format_fixture(path: &Path, logical_bytes: u64, _backing_bytes: u64) -> io::Result<()> {
-    block_storage::format(path, logical_bytes)
+    msfblk::format(path, logical_bytes)
 }
 
 fn open_volume(path: &Path, heap_total_bytes: Option<u64>) -> io::Result<Volume> {
-    block_storage::open_with_options(
+    msfblk::open_with_options(
         path,
         VolumeOpenOptions {
             write_buffer_bytes: 4 << 20,

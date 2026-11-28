@@ -183,13 +183,13 @@ def main():
     for version in versions:
         prepare(repo, build, version)
         with (build / f"daemon-{version}.log").open("w") as log:
-            checked(["cargo", "build", "--offline", "--locked", "--release", "--bin", "block-storage-ublk"],
+            checked(["cargo", "build", "--offline", "--locked", "--release", "--bin", "msfblkd"],
                     cwd=build / version / "rust", timeout=120, stdout=log, stderr=log,
                     env=dict(os.environ, CARGO_TARGET_DIR=str(build / f"target-{version}")))
     cpus = sorted(os.sched_getaffinity(0))[:2]
     if len(cpus) != 2:
         raise RuntimeError("benchmark needs two allowed CPUs")
-    binaries = {v: build / f"target-{v}/release/block-storage-ublk"
+    binaries = {v: build / f"target-{v}/release/msfblkd"
                 for v in versions}
     metadata = dict(kernel=os.uname().release, cpus=cpus, logical_bytes=4 << 30,
                     backing_bytes=1 << 30, repetitions=1 if args.pilot else 3,

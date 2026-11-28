@@ -1,6 +1,6 @@
 use crate::config::DatabaseSnapshotRequest;
 use crate::database_io::{self, BlockCounters};
-use block_storage::io_accounting::{Reader, Snapshot};
+use msfblk::io_accounting::{Reader, Snapshot};
 use serde_json::{Value, json};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -136,7 +136,7 @@ fn invalid_input(message: &'static str) -> io::Error {
 mod tests {
     use super::*;
     use crate::config::DatabaseSnapshotPhase;
-    use block_storage::io_accounting::Reader;
+    use msfblk::io_accounting::Reader;
     use std::collections::HashMap;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;

@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
-const LOCK_ERROR: &str = "block-storage-ublk: backing file is already locked\n";
+const LOCK_ERROR: &str = "msfblkd: backing file is already locked\n";
 
 #[derive(Clone, Debug)]
 struct Paths {
@@ -164,10 +164,10 @@ pub(super) fn format_fixture(path: &Path) -> io::Result<()> {
     let backing = OpenOptions::new().write(true).create_new(true).open(path)?;
     backing.set_len(geometry.backing_bytes())?;
     let blocks_per_segment = u32::try_from(geometry.segment_blocks).expect("fixed lab geometry");
-    block_storage::format_with_options(
+    msfblk::format_with_options(
         path,
         geometry.volume_bytes(),
-        block_storage::FormatOptions { blocks_per_segment },
+        msfblk::FormatOptions { blocks_per_segment },
     )
 }
 

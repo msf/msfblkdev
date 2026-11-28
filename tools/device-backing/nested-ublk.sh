@@ -4,18 +4,18 @@
 # An outer daemon serves a tmpfs file as /dev/ublkbN, which the normal user owns. That device
 # is the backing under test:
 #   1. The daemon formats it in place with --block-device.
-#   2. An inner daemon serves it, and a second format and blkctl check must be refused.
+#   2. An inner daemon serves it, and a second format and msfblkctl check must be refused.
 #   3. After a write burst and a blkdiscard of the whole volume, the idle inner daemon must
 #      free segments and release them with BLKDISCARD (BUG-4 once stopped its maintenance).
-#   4. blkctl check must pass on the device, and the outer volume must have unmapped the
+#   4. msfblkctl check must pass on the device, and the outer volume must have unmapped the
 #      discarded ranges.
 #
-# Usage: tools/device-backing/nested-ublk.sh <directory with block-storage-ublk and blkctl>
+# Usage: tools/device-backing/nested-ublk.sh <directory with msfblkd and msfblkctl>
 set -euo pipefail
 
 bin=${1:?usage: nested-ublk.sh <cargo target directory, such as rust/target/release>}
-daemon=$bin/block-storage-ublk
-blkctl=$bin/blkctl
+daemon=$bin/msfblkd
+msfblkctl=$bin/msfblkctl
 dir=$(mktemp -d -p /tmp nested-ublk.XXXXXX)
 pids=()
 keep=0
@@ -67,7 +67,7 @@ stop_last() {
 
 # Mapped 4 KiB blocks of an offline backing. On a live backing info lags by one checkpoint.
 mapped_blocks() {
-  "$blkctl" info --blocks --color=never "$1" | awk '$1 == "mapped" {print $2}'
+  "$msfblkctl" info --blocks --color=never "$1" | awk '$1 == "mapped" {print $2}'
 }
 
 "$daemon" format "$dir/outer.img" --size-mib 1024 --prealloc-mib 1536 2>/dev/null
@@ -77,7 +77,7 @@ echo "outer device: $outer"
 
 "$daemon" format "$outer" --size-mib 640 --block-device 2>"$dir/format.err" \
   || fail "device format: $(cat "$dir/format.err")"
-"$blkctl" info --color=never "$outer" | grep -q "block device" || fail "info: not a block device"
+"$msfblkctl" info --color=never "$outer" | grep -q "block device" || fail "info: not a block device"
 
 
 serve "$outer" inner
@@ -92,7 +92,7 @@ done
 blkdiscard "$inner"
 sleep 1
 set +e
-"$blkctl" check "$outer" >/dev/null 2>"$dir/check-live.err"
+"$msfblkctl" check "$outer" >/dev/null 2>"$dir/check-live.err"
 code=$?
 set -e
 [ "$code" -eq 8 ] || fail "check on the served device exited $code"
@@ -109,10 +109,10 @@ grep -q "event=backing_discard_disabled" "$dir/inner.err" \
   && fail "inner daemon disabled discard: $(grep backing_discard_disabled "$dir/inner.err")"
 grep "event=space phase=shutdown" "$dir/inner.err" | tr ' ' '\n' \
   | grep -E "backing_declared_mib|backing_allocated_mib"
-"$blkctl" check "$outer" || fail "check of the device after a clean stop"
+"$msfblkctl" check "$outer" || fail "check of the device after a clean stop"
 
 stop_last
-"$blkctl" check "$dir/outer.img" >/dev/null || fail "check of the outer image"
+"$msfblkctl" check "$dir/outer.img" >/dev/null || fail "check of the outer image"
 mapped=$(mapped_blocks "$dir/outer.img")
 echo "outer volume mapped blocks after the inner discards: $mapped of 262144"
 # The inner volume wrote 1280 MiB through a 1 GiB device; only BLKDISCARD unmaps any of it.

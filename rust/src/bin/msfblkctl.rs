@@ -1,8 +1,8 @@
-//! `blkctl`: inspect and check a format-4 backing (ADR-11).
+//! `msfblkctl`: inspect and check a format-4 backing (ADR-11).
 //!
 //! `info` reads one checkpoint and is safe on a backing that a daemon serves. `check` verifies
 //! every checksum and reference and refuses a backing that a live volume owns.
-use block_storage::{
+use msfblk::{
     BackingKind, CheckpointSlot, Finding, HeadId, LogTotals, RootStatus, SegmentState, SegmentView,
     Severity, TailSummary, VolumeView,
 };
@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-usage: blkctl info  [--segments] [--blocks] [-v] [--color=auto|always|never] <backing>
-       blkctl check [-v] [--color=auto|always|never] <backing>";
+usage: msfblkctl info  [--segments] [--blocks] [-v] [--color=auto|always|never] <backing>
+       msfblkctl check [-v] [--color=auto|always|never] <backing>";
 const BLOCK_BYTES: u64 = 4096;
 /// Findings printed without `-v`; the total is always printed.
 const MAX_ERRORS_SHOWN: u64 = 20;
@@ -58,7 +58,7 @@ fn main() -> ExitCode {
     let command = match parse_args(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(message) => {
-            eprintln!("blkctl: {message}\n{USAGE}");
+            eprintln!("msfblkctl: {message}\n{USAGE}");
             return ExitCode::from(EXIT_NOT_RUN);
         }
     };
@@ -219,7 +219,7 @@ struct InfoOptions {
 }
 
 fn run_info(backing: &Path, options: &InfoOptions) -> u8 {
-    let view = match block_storage::open_readonly(backing) {
+    let view = match msfblk::open_readonly(backing) {
         Ok(view) => view,
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             let line = format!("error  {}: {error}", backing.display());
@@ -227,7 +227,7 @@ fn run_info(backing: &Path, options: &InfoOptions) -> u8 {
             return EXIT_DAMAGED;
         }
         Err(error) => {
-            eprintln!("blkctl: cannot read {}: {error}", backing.display());
+            eprintln!("msfblkctl: cannot read {}: {error}", backing.display());
             return EXIT_NOT_RUN;
         }
     };
@@ -623,10 +623,10 @@ fn run_check(backing: &Path, verbose: bool, style: Style) -> u8 {
             emit(&format!("{}\n", style.finding(finding)));
         }
     };
-    let report = match block_storage::check(backing, &mut on_finding) {
+    let report = match msfblk::check(backing, &mut on_finding) {
         Ok(report) => report,
         Err(error) => {
-            eprintln!("blkctl: cannot check {}: {error}", backing.display());
+            eprintln!("msfblkctl: cannot check {}: {error}", backing.display());
             return EXIT_NOT_RUN;
         }
     };
@@ -701,7 +701,7 @@ fn count_findings(errors: u64, warnings: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use block_storage::BackingInfo;
+    use msfblk::BackingInfo;
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()

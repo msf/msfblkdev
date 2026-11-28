@@ -1,5 +1,5 @@
 #[cfg(not(target_os = "linux"))]
-compile_error!("block-storage requires Linux");
+compile_error!("msfblk requires Linux");
 
 use io_uring::{IoUring, opcode, squeue, types};
 use std::fs::File;

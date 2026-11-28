@@ -1,15 +1,11 @@
 #[cfg(not(target_os = "linux"))]
-compile_error!("block-storage-ublk requires Linux");
+compile_error!("msfblkd requires Linux");
 
 #[path = "ublk_support/io_ledger.rs"]
 mod io_ledger;
 #[path = "ublk_support/request_counts.rs"]
 mod request_counts;
 
-use block_storage::{
-    BackingDiscard, Clock, DEFAULT_IDLE_WAIT, DEFAULT_MAXIMUM_INTERVAL, HeapBudgetOptions,
-    MaintenanceStep, MonotonicClock, Scheduler, SelectionMode, log_debug, log_info,
-};
 use io_uring::{opcode, types};
 use libublk::ctrl::{UblkCtrl, UblkCtrlBuilder};
 use libublk::helpers::IoBuf;
@@ -24,6 +20,10 @@ use libublk::sys::{
     ublk_param_discard, ublk_params, ublksrv_io_desc,
 };
 use libublk::{BufDesc, UblkError, UblkFlags, UblkIORes};
+use msfblk::{
+    BackingDiscard, Clock, DEFAULT_IDLE_WAIT, DEFAULT_MAXIMUM_INTERVAL, HeapBudgetOptions,
+    MaintenanceStep, MonotonicClock, Scheduler, SelectionMode, log_debug, log_info,
+};
 use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
 use std::io::{self, Seek};
@@ -256,9 +256,9 @@ impl Default for ServeConfig {
         Self {
             max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
             inflight_memory_bytes: DEFAULT_INFLIGHT_MEMORY_BYTES,
-            write_buffer_bytes: block_storage::DEFAULT_FORMAT_WRITE_BUFFER_BYTES,
+            write_buffer_bytes: msfblk::DEFAULT_FORMAT_WRITE_BUFFER_BYTES,
             mapping_cache_bytes: None,
-            heap_ppm: block_storage::DEFAULT_HEAP_PROPORTION_PPM,
+            heap_ppm: msfblk::DEFAULT_HEAP_PROPORTION_PPM,
             heap_bytes: None,
             cleaner_bytes: None,
             growth_capacity_bytes: None,
@@ -312,8 +312,8 @@ impl ServeConfig {
         Ok(())
     }
 
-    fn volume_open_options(self) -> block_storage::VolumeOpenOptions {
-        block_storage::VolumeOpenOptions {
+    fn volume_open_options(self) -> msfblk::VolumeOpenOptions {
+        msfblk::VolumeOpenOptions {
             write_buffer_bytes: self.write_buffer_bytes,
             cache_budget_bytes: self.mapping_cache_bytes,
             heap: HeapBudgetOptions {
@@ -323,7 +323,7 @@ impl ServeConfig {
             },
             growth_capacity_bytes: self.growth_capacity_bytes,
             backing_discard: self.backing_discard,
-            ..block_storage::VolumeOpenOptions::default()
+            ..msfblk::VolumeOpenOptions::default()
         }
     }
 
@@ -356,9 +356,7 @@ enum CliCommand {
 
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> io::Result<CliCommand> {
     let mut args = args.into_iter();
-    let program = args
-        .next()
-        .unwrap_or_else(|| OsString::from("block-storage-ublk"));
+    let program = args.next().unwrap_or_else(|| OsString::from("msfblkd"));
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -565,7 +563,7 @@ fn parse_bytes(value: &OsStr) -> io::Result<u64> {
 
 fn controller_builder(device_id: i32, config: ServeConfig) -> UblkCtrlBuilder<'static> {
     UblkCtrlBuilder::default()
-        .name("block-storage")
+        .name("msfblk")
         .id(device_id)
         .nr_queues(QUEUE_COUNT)
         .depth(config.queue_depth())
@@ -696,7 +694,7 @@ struct RequestOutcome {
 const LOGICAL_BLOCK_USIZE: usize = LOGICAL_BLOCK_BYTES as usize;
 
 fn handle_request(
-    volume: &mut block_storage::Volume,
+    volume: &mut msfblk::Volume,
     descriptor: &ublksrv_io_desc,
     buffer: &mut [u8],
 ) -> RequestOutcome {
@@ -815,7 +813,7 @@ fn complete_flush(result: io::Result<()>, completion: i32) -> RequestOutcome {
 }
 
 fn handle_queue_request(
-    volume: &mut block_storage::Volume,
+    volume: &mut msfblk::Volume,
     descriptor: &ublksrv_io_desc,
     buffer: &mut [u8],
     drain: &DrainState,
@@ -890,7 +888,7 @@ fn combine_daemon_results(
 }
 
 struct QueueState {
-    volume: Option<block_storage::Volume>,
+    volume: Option<msfblk::Volume>,
     result: Option<io::Result<()>>,
 }
 
@@ -903,13 +901,13 @@ fn ublk_error(error: UblkError) -> io::Error {
 fn store_queue_result(state: &SharedQueueState, result: io::Result<()>) {
     match state.lock() {
         Ok(mut state) => state.result = Some(result),
-        Err(_) => eprintln!("block-storage-ublk: queue state lock poisoned"),
+        Err(_) => eprintln!("msfblkd: queue state lock poisoned"),
     }
 }
 
 fn close_after_queue(
     state: &SharedQueueState,
-    volume: block_storage::Volume,
+    volume: msfblk::Volume,
     queue_result: io::Result<()>,
 ) {
     store_queue_result(
@@ -994,7 +992,7 @@ impl<'c> Maintenance<'c> {
     fn arm_timer(
         &mut self,
         queue: &UblkQueue,
-        volume: &block_storage::Volume,
+        volume: &msfblk::Volume,
         now: Instant,
     ) -> Result<(), UblkError> {
         let work_pending = volume.maintenance_ready()
@@ -1072,7 +1070,7 @@ impl<'c> Maintenance<'c> {
     /// has passed. While the active cleaner runs, every tick applies what the cleaner has read so
     /// far, so cleaning keeps pace with the writes instead of waiting until a write runs out of
     /// room.
-    fn tick(&mut self, volume: &mut block_storage::Volume, now: Instant) -> Result<(), io::Error> {
+    fn tick(&mut self, volume: &mut msfblk::Volume, now: Instant) -> Result<(), io::Error> {
         let idle = self.scheduler.idle(now);
         let active = volume.active_cleaner();
         if !idle && !active && !self.scheduler.maintenance_due(now) {
@@ -1118,7 +1116,7 @@ impl<'c> Maintenance<'c> {
     }
 
     /// Claims the backing file's current length after SIGUSR1.
-    fn claim_growth(&mut self, volume: &mut block_storage::Volume) {
+    fn claim_growth(&mut self, volume: &mut msfblk::Volume) {
         let result = volume
             .backing_len()
             .and_then(|bytes| volume.grow_backing(bytes).map(|()| bytes));
@@ -1159,7 +1157,7 @@ fn run_queue(
         Ok(mut state) => state.volume.take(),
         Err(_) => {
             drain.queue_failed.store(true, Ordering::Release);
-            eprintln!("block-storage-ublk: queue state lock poisoned");
+            eprintln!("msfblkd: queue state lock poisoned");
             return;
         }
     };
@@ -1344,12 +1342,10 @@ fn serve(
     let accounting = io_ledger::open_optional(ledger_path)?;
     // The engine claims the backing; a second daemon fails here, before any log output.
     let volume = match accounting {
-        Some(writer) => block_storage::open_live_with_accounting(
-            backing_path,
-            config.volume_open_options(),
-            writer,
-        )?,
-        None => block_storage::open_live_with_options(backing_path, config.volume_open_options())?,
+        Some(writer) => {
+            msfblk::open_live_with_accounting(backing_path, config.volume_open_options(), writer)?
+        }
+        None => msfblk::open_live_with_options(backing_path, config.volume_open_options())?,
     };
     log_info!(
         "event=serve_config max_request_bytes={} inflight_memory_bytes={} depth={} buffer_memory_bytes={} write_buffer_bytes={} heap_ppm={} heap_bytes={:?} cleaner_bytes={:?} growth_capacity_bytes={:?} backing_discard={:?} idle_wait_us={} max_maintenance_interval_ms={}",
@@ -1447,7 +1443,7 @@ fn serve(
                         match ready_error.lock() {
                             Ok(mut error) => *error = result.err(),
                             Err(_) => {
-                                eprintln!("block-storage-ublk: readiness error state lock poisoned")
+                                eprintln!("msfblkd: readiness error state lock poisoned")
                             }
                         }
                         ready_drain.device_ready.store(true, Ordering::Release);
@@ -1522,8 +1518,7 @@ fn format_new_file(
     sizes: FormatSizes,
     ledger_path: Option<&OsStr>,
 ) -> io::Result<()> {
-    let plan =
-        block_storage::plan_format(sizes.volume_bytes, backing_bytes, sizes.min_logical_fill)?;
+    let plan = msfblk::plan_format(sizes.volume_bytes, backing_bytes, sizes.min_logical_fill)?;
     let accounting = io_ledger::open_optional(ledger_path)?;
     if std::fs::metadata(backing_path).is_ok_and(|metadata| metadata.file_type().is_block_device())
     {
@@ -1571,8 +1566,7 @@ fn format_device(
         ));
     }
     let device_bytes = std::fs::File::open(device_path)?.seek(io::SeekFrom::End(0))?;
-    let plan =
-        block_storage::plan_format(sizes.volume_bytes, device_bytes, sizes.min_logical_fill)?;
+    let plan = msfblk::plan_format(sizes.volume_bytes, device_bytes, sizes.min_logical_fill)?;
     let accounting = io_ledger::open_optional(ledger_path)?;
     format_planned(device_path, device_bytes, sizes, plan, accounting)
 }
@@ -1581,21 +1575,18 @@ fn format_planned(
     backing_path: &Path,
     backing_bytes: u64,
     sizes: FormatSizes,
-    plan: block_storage::FormatPlan,
-    accounting: Option<block_storage::io_accounting::Writer>,
+    plan: msfblk::FormatPlan,
+    accounting: Option<msfblk::io_accounting::Writer>,
 ) -> io::Result<()> {
     let blocks_per_segment = u32::try_from(plan.segment_bytes / u64::from(LOGICAL_BLOCK_BYTES))
         .expect("supported segment size fits in u32 blocks");
-    let options = block_storage::FormatOptions { blocks_per_segment };
+    let options = msfblk::FormatOptions { blocks_per_segment };
     let volume_bytes = sizes.volume_bytes;
     match accounting {
-        Some(writer) => block_storage::format_with_options_and_accounting(
-            backing_path,
-            volume_bytes,
-            options,
-            writer,
-        )?,
-        None => block_storage::format_with_options(backing_path, volume_bytes, options)?,
+        Some(writer) => {
+            msfblk::format_with_options_and_accounting(backing_path, volume_bytes, options, writer)?
+        }
+        None => msfblk::format_with_options(backing_path, volume_bytes, options)?,
     }
     log_info!(
         "event=format logical_mib={} raw_mib={} segment_mib={} segments={} reserve_segments={} min_logical_fill_percent={} expected_max_logical_fill_percent={}",
@@ -1624,7 +1615,7 @@ fn format_summary(
     backing_path: &Path,
     backing_bytes: u64,
     sizes: FormatSizes,
-    plan: block_storage::FormatPlan,
+    plan: msfblk::FormatPlan,
 ) -> String {
     let kind = match sizes.target {
         FormatTarget::NewFile { .. } => "regular file",
@@ -1660,7 +1651,7 @@ fn format_summary(
 }
 
 fn run() -> io::Result<()> {
-    block_storage::logging::configure_from_env()?;
+    msfblk::logging::configure_from_env()?;
     let ledger_path = std::env::var_os(io_ledger::ENVIRONMENT_VARIABLE);
     match parse_args(std::env::args_os())? {
         CliCommand::Serve {
@@ -1680,7 +1671,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("block-storage-ublk: {error}");
+            eprintln!("msfblkd: {error}");
             ExitCode::FAILURE
         }
     }
@@ -1727,10 +1718,8 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .map_err(io::Error::other)?
                 .as_nanos();
-            let backing = Self(
-                std::env::temp_dir()
-                    .join(format!("block-storage-ublk-{}-{nonce}", std::process::id())),
-            );
+            let backing =
+                Self(std::env::temp_dir().join(format!("msfblkd-{}-{nonce}", std::process::id())));
             OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -1751,10 +1740,10 @@ mod tests {
                 .write(true)
                 .open(&backing.0)?
                 .set_len(backing_bytes)?;
-            block_storage::format_with_options(
+            msfblk::format_with_options(
                 &backing.0,
                 u64::from(volume_blocks) * u64::from(LOGICAL_BLOCK_BYTES),
-                block_storage::FormatOptions {
+                msfblk::FormatOptions {
                     blocks_per_segment: 32,
                 },
             )?;
@@ -1777,7 +1766,7 @@ mod tests {
                 .map_err(io::Error::other)?
                 .as_nanos();
             Ok(Self(std::env::temp_dir().join(format!(
-                "block-storage-ublk-new-{}-{nonce}",
+                "msfblkd-new-{}-{nonce}",
                 std::process::id()
             ))))
         }
@@ -1841,7 +1830,7 @@ mod tests {
         const TIMEOUT: Duration = Duration::from_secs(10);
 
         if let Some(path) = std::env::var_os(CHILD_BACKING_ENV) {
-            let _volume = block_storage::open_live(Path::new(&path))?;
+            let _volume = msfblk::open_live(Path::new(&path))?;
             println!("{HANDSHAKE}");
             io::stdout().flush()?;
             let mut input = [0; 1];
@@ -1904,12 +1893,12 @@ mod tests {
             .recv_timeout(TIMEOUT)
             .map_err(|_| io::Error::other("timed out waiting for lock owner handshake"))??;
 
-        let Err(competing_error) = block_storage::open_live(&alias.0) else {
+        let Err(competing_error) = msfblk::open_live(&alias.0) else {
             panic!("a second owner opened the locked backing");
         };
         assert_eq!(competing_error.kind(), io::ErrorKind::WouldBlock);
         assert_eq!(competing_error.to_string(), BACKING_LOCKED_MESSAGE);
-        let different_owner = block_storage::open_live(&different_backing.0)?;
+        let different_owner = msfblk::open_live(&different_backing.0)?;
 
         drop(child.child.stdin.take());
         let status = wait_for_child_exit(&mut child.child, TIMEOUT)?;
@@ -1921,7 +1910,7 @@ mod tests {
             .join()
             .map_err(|_| io::Error::other("lock owner output reader panicked"))??;
 
-        let released = block_storage::open_live(&alias.0)?;
+        let released = msfblk::open_live(&alias.0)?;
         drop((released, different_owner));
         Ok(())
     }
@@ -2119,10 +2108,10 @@ mod tests {
         let FormatTarget::NewFile { backing_bytes } = sizes.target else {
             panic!("--prealloc-mib selects a new file");
         };
-        let plan = block_storage::plan_format(sizes.volume_bytes, backing_bytes, 100)?;
+        let plan = msfblk::plan_format(sizes.volume_bytes, backing_bytes, 100)?;
         format_backing(&backing.0, sizes, None)?;
         assert_eq!(std::fs::metadata(&backing.0)?.len(), backing_bytes);
-        let volume = block_storage::open_live(&backing.0)?;
+        let volume = msfblk::open_live(&backing.0)?;
         assert_eq!(
             u64::from(volume.volume_blocks()) * u64::from(LOGICAL_BLOCK_BYTES),
             sizes.volume_bytes
@@ -2146,7 +2135,7 @@ mod tests {
             "50",
         ])?;
         format_backing(&backing.0, partial, None)?;
-        let volume = block_storage::open_live(&backing.0)?;
+        let volume = msfblk::open_live(&backing.0)?;
         assert_eq!(volume.space_usage()?.segment_bytes, 8 << 20);
         volume.close()
     }
@@ -2168,7 +2157,7 @@ mod tests {
         // libublk keeps 8 bits of target data, so generation 256 packs like generation 0.
         let packed = UblkIOCtx::build_user_data(9, TARGET_OP_TIMER, 256, true);
         assert_eq!((packed >> 24) & 0xffff, 0);
-        let clock = block_storage::ManualClock::new(Instant::now());
+        let clock = msfblk::ManualClock::new(Instant::now());
         let mut maintenance = Maintenance::new(ServeConfig::default(), 4, -1, &clock);
         let mut previous = None;
         // Several wraps of the 8-bit generation: the newest timer is always current.
@@ -2190,9 +2179,8 @@ mod tests {
         const MAXIMUM_WRITES: u32 = 4096;
         let config = ServeConfig::default();
         let backing = TemporaryBacking::formatted_bytes(256, 4 << 20)?;
-        let mut volume =
-            block_storage::open_live_with_options(&backing.0, config.volume_open_options())?;
-        let clock = block_storage::ManualClock::new(Instant::now());
+        let mut volume = msfblk::open_live_with_options(&backing.0, config.volume_open_options())?;
+        let clock = msfblk::ManualClock::new(Instant::now());
         let mut maintenance = Maintenance::new(config, 4, -1, &clock);
         // A request just completed and the maximum interval has not passed: not idle, not due.
         let now = clock.now();
@@ -2221,7 +2209,7 @@ mod tests {
 
     #[test]
     fn format_summary_reports_sizes_in_mib_and_the_spare_space() {
-        let plan = block_storage::FormatPlan {
+        let plan = msfblk::FormatPlan {
             segment_bytes: 32 << 20,
             segment_count: 31,
             reserve_segments: 4,
@@ -2378,7 +2366,7 @@ mod tests {
         assert_eq!(config.queue_depth(), 32);
 
         let expected = UblkCtrlBuilder::default()
-            .name("block-storage")
+            .name("msfblk")
             .id(4)
             .nr_queues(1)
             .depth(32)
@@ -2424,8 +2412,7 @@ mod tests {
             );
         }
         let backing = TemporaryBacking::formatted(673)?;
-        let mut volume =
-            block_storage::open_live_with_options(&backing.0, config.volume_open_options())?;
+        let mut volume = msfblk::open_live_with_options(&backing.0, config.volume_open_options())?;
         let initial = volume.mapping_stats();
         assert_eq!(initial.cache.sizing.requested_bytes, 13000);
         assert_eq!(initial.cache.sizing.capacity, 3);
@@ -2448,7 +2435,7 @@ mod tests {
         assert_eq!(volume.mapping_stats().cache.dirty_slots, 2);
         drop(volume);
         let mut reopened =
-            block_storage::open_live_with_options(&backing.0, config.volume_open_options())?;
+            msfblk::open_live_with_options(&backing.0, config.volume_open_options())?;
         let mut read = write;
         read.op_flags = UBLK_IO_OP_READ;
         bytes.fill(0);
@@ -2745,7 +2732,7 @@ mod tests {
     #[test]
     fn discard_and_write_zeroes_unmap_blocks_and_persist() -> io::Result<()> {
         let backing = TemporaryBacking::formatted(8)?;
-        let mut volume = block_storage::open_live(&backing.0)?;
+        let mut volume = msfblk::open_live(&backing.0)?;
         let payload = [0x5a; LOGICAL_BLOCK_BYTES as usize];
         let mut buffer = payload;
         for lba in 0..4 {
@@ -2781,7 +2768,7 @@ mod tests {
             }
         );
         drop(volume);
-        let mut reopened = block_storage::open_live(&backing.0)?;
+        let mut reopened = msfblk::open_live(&backing.0)?;
         let expected = [payload, [0; 4096], [0; 4096], [0; 4096]];
         for (lba, expected) in expected.iter().enumerate() {
             buffer.fill(0xff);
@@ -2798,7 +2785,7 @@ mod tests {
     #[test]
     fn adapter_targets_exact_lba_and_flushes_with_stale_descriptor_geometry() -> io::Result<()> {
         let backing = TemporaryBacking::formatted(4)?;
-        let mut volume = block_storage::open_live(&backing.0)?;
+        let mut volume = msfblk::open_live(&backing.0)?;
         let write = descriptor(UBLK_IO_OP_WRITE, 16, 8);
         let flush = descriptor(UBLK_IO_OP_FLUSH, 120, 8);
         let read = descriptor(UBLK_IO_OP_READ, 16, 8);
@@ -2822,7 +2809,7 @@ mod tests {
         );
         drop(volume);
 
-        let mut reopened = block_storage::open_live(&backing.0)?;
+        let mut reopened = msfblk::open_live(&backing.0)?;
         buffer.fill(0);
         assert_eq!(
             handle_request(&mut reopened, &read, &mut buffer).completion,
@@ -2841,7 +2828,7 @@ mod tests {
     #[test]
     fn multi_block_request_splits_into_consecutive_logical_blocks() -> io::Result<()> {
         let backing = TemporaryBacking::formatted(8)?;
-        let mut volume = block_storage::open_live(&backing.0)?;
+        let mut volume = msfblk::open_live(&backing.0)?;
         // One request covering three logical blocks starting at LBA 2.
         let write = descriptor(UBLK_IO_OP_WRITE, 16, 24);
         let read = descriptor(UBLK_IO_OP_READ, 16, 24);
@@ -2866,7 +2853,7 @@ mod tests {
         volume.flush()?;
         drop(volume);
 
-        let mut reopened = block_storage::open_live(&backing.0)?;
+        let mut reopened = msfblk::open_live(&backing.0)?;
         buffer.fill(0);
         assert_eq!(
             handle_request(&mut reopened, &read, &mut buffer).completion,
@@ -2891,7 +2878,7 @@ mod tests {
     #[test]
     fn fatal_engine_error_is_completed_before_post_failure_work_is_rejected() -> io::Result<()> {
         let backing = TemporaryBacking::formatted(1)?;
-        let mut volume = block_storage::open_live(&backing.0)?;
+        let mut volume = msfblk::open_live(&backing.0)?;
         let write = descriptor(UBLK_IO_OP_WRITE, 0, 8);
         let read = descriptor(UBLK_IO_OP_READ, 0, 8);
         let mut buffer = [0xa5; LOGICAL_BLOCK_BYTES as usize];
@@ -2950,10 +2937,9 @@ mod tests {
         // no accounting budget for the first foreground record.
         let limit = 63 * u64::from(LOGICAL_BLOCK_BYTES);
         // SAFETY: this test owns the ledger; it isn't truncated or mutated outside the API.
-        let reader = unsafe { block_storage::io_accounting::Reader::create(&ledger.0, limit)? };
+        let reader = unsafe { msfblk::io_accounting::Reader::create(&ledger.0, limit)? };
         let writer = io_ledger::open_optional(Some(ledger.0.as_os_str()))?.unwrap();
-        let mut volume =
-            block_storage::open_live_with_accounting(&backing.0, Default::default(), writer)?;
+        let mut volume = msfblk::open_live_with_accounting(&backing.0, Default::default(), writer)?;
         assert_eq!(reader.snapshot()?.write_reserved_bytes, limit);
         let drain = DrainState::new();
         let mut queue_error = None;
@@ -2990,7 +2976,7 @@ mod tests {
     #[test]
     fn rejects_a_short_libublk_buffer_without_engine_io() -> io::Result<()> {
         let backing = TemporaryBacking::formatted(1)?;
-        let mut volume = block_storage::open_live(&backing.0)?;
+        let mut volume = msfblk::open_live(&backing.0)?;
         let mut short_buffer = [0xa5; LOGICAL_BLOCK_BYTES as usize - 1];
 
         assert_eq!(

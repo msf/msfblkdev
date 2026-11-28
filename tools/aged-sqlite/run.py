@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Aged workload benchmark on a block-storage-ublk device or on a baseline stack.
+"""Aged workload benchmark on an msfblkd device or on a baseline stack.
 
 Formats a backing, serves it as /dev/ublkbN and, for filesystem clients, puts ext4 or XFS on it.
 A client (clients.py: YCSB on SQLite or RocksDB, or fio) loads data to a
 fixed fill and then runs windows of work until the endurance stop rule ends the run. The harness
-records throughput, latency, write amplification and `blkctl info` samples, and optionally a perf
+records throughput, latency, write amplification and `msfblkctl info` samples, and optionally a perf
 profile of the daemon. Baseline mode runs the same client on a stack without our daemon.
 docs/BENCHMARKING.md describes the procedure and gates.
 """
@@ -73,7 +73,7 @@ class Config:
     max_hours: float
     seed: int
     daemon: Path
-    blkctl: Path
+    msfblkctl: Path
     daemon_args: list[str]
     ycsb_properties: list[str]
     perf: bool
@@ -183,7 +183,7 @@ def parse_args(argv: list[str]) -> Config:
     parser.add_argument("--erase-backing-device", action="store_true",
                         help="required with a block-device backing: it is formatted in place")
     parser.add_argument("--min-logical-fill", type=int, default=90,
-                        help="block-storage-ublk format --min-logical-fill-factor")
+                        help="msfblkd format --min-logical-fill-factor")
     parser.add_argument("--client-fill", type=float,
                         help="fraction of the logical volume the client's data fills; default per client")
     parser.add_argument("--calibration-units", type=int, help="units of the calibration phase; default per client")
@@ -193,8 +193,8 @@ def parse_args(argv: list[str]) -> Config:
     parser.add_argument("--sample-seconds", type=float, default=30.0)
     parser.add_argument("--max-hours", type=float, default=6.0)
     parser.add_argument("--seed", type=int, default=123)
-    parser.add_argument("--daemon", type=Path, default=ROOT / "rust/target/release/block-storage-ublk")
-    parser.add_argument("--blkctl", type=Path, default=ROOT / "rust/target/release/blkctl")
+    parser.add_argument("--daemon", type=Path, default=ROOT / "rust/target/release/msfblkd")
+    parser.add_argument("--msfblkctl", type=Path, default=ROOT / "rust/target/release/msfblkctl")
     parser.add_argument("--daemon-arg", dest="daemon_args", action="append", default=[],
                         help="extra `serve` argument, repeatable, e.g. --daemon-arg=--cleaner-bytes=...")
     parser.add_argument("--ycsb", dest="ycsb_properties", action="append", default=[],
@@ -203,7 +203,7 @@ def parse_args(argv: list[str]) -> Config:
     parser.add_argument("--perf-frequency", type=int, default=499)
     parser.add_argument("--daemon-cpus", help="taskset CPU list for the daemon, e.g. 2,3")
     parser.add_argument("--client-cpus", help="taskset CPU list for the client, e.g. 0,1")
-    parser.add_argument("--sampler-cpus", help="taskset CPU list for blkctl samples, away from the measured CPUs")
+    parser.add_argument("--sampler-cpus", help="taskset CPU list for msfblkctl samples, away from the measured CPUs")
     parser.add_argument("--baseline-mount", type=Path,
                         help="baseline mode, filesystem clients: an already mounted filesystem to run on")
     parser.add_argument("--baseline-device", type=Path,
@@ -227,7 +227,7 @@ def parse_args(argv: list[str]) -> Config:
         calibration_units=args.calibration_units,
         stop=StopRule(args.min_multiple, args.max_multiple, args.steady_tolerance),
         sample_seconds=args.sample_seconds, max_hours=args.max_hours, seed=args.seed,
-        daemon=args.daemon, blkctl=args.blkctl, daemon_args=daemon_args, ycsb_properties=args.ycsb_properties,
+        daemon=args.daemon, msfblkctl=args.msfblkctl, daemon_args=daemon_args, ycsb_properties=args.ycsb_properties,
         perf=args.perf, perf_frequency=args.perf_frequency, keep_latency_csv=args.keep_latency_csv,
         daemon_cpus=args.daemon_cpus, client_cpus=args.client_cpus,
         sampler_cpus=args.sampler_cpus, baseline_mount=args.baseline_mount,
@@ -324,7 +324,7 @@ def environment(bench: Bench) -> dict[str, object]:
     config = bench.config
     tools = [path for path in bench.client.executables() if path.exists()]
     if not bench.baseline:
-        tools += [config.daemon, config.blkctl]
+        tools += [config.daemon, config.msfblkctl]
     return {"commit": commit, "kernel": os.uname().release, "cpu": cpu_model(), "governors": governors,
             "boost": boost.read_text().strip() if boost.exists() else "unknown",
             "loadavg": Path("/proc/loadavg").read_text().split()[:3],
@@ -365,7 +365,7 @@ def preflight(bench: Bench) -> None:
     config = bench.config
     executables = list(bench.client.executables())
     if not bench.baseline:
-        executables += [config.daemon, config.blkctl]
+        executables += [config.daemon, config.msfblkctl]
     for tool in executables:
         if not os.access(tool, os.X_OK):
             raise Failure(f"missing executable {tool}")
@@ -698,7 +698,7 @@ def age(bench: Bench) -> str:
 class Sampler:
     """Samples device, medium and daemon counters every `interval` seconds into samples.jsonl.
 
-    It reads only sysfs, /proc and the ledger, which costs almost nothing. `blkctl info` reads the
+    It reads only sysfs, /proc and the ledger, which costs almost nothing. `msfblkctl info` reads the
     backing for seconds, so it runs between windows instead (snapshot_backing)."""
 
     def __init__(self, bench: Bench):
@@ -737,11 +737,11 @@ class Sampler:
 
 
 def snapshot_backing(bench: Bench, phase: str) -> None:
-    """Records `blkctl info` of the live backing between windows, outside any measured time."""
+    """Records `msfblkctl info` of the live backing between windows, outside any measured time."""
     if not bench.daemon:
         return
     started = time.monotonic()
-    info = subprocess.run([*pinned(bench.config.sampler_cpus), str(bench.config.blkctl), "info", "--blocks",
+    info = subprocess.run([*pinned(bench.config.sampler_cpus), str(bench.config.msfblkctl), "info", "--blocks",
                            "--color=never", str(bench.backing)], capture_output=True, text=True, timeout=300)
     (bench.config.evidence / "blkctl" / f"{phase}.txt").write_text(info.stdout + info.stderr)
     record = {"phase": phase, "seconds": round(time.monotonic() - started, 3), "exit": info.returncode,
@@ -805,8 +805,8 @@ def check_filesystem(bench: Bench) -> None:
 
 
 def check_backing_offline(bench: Bench) -> None:
-    run(bench, "blkctl-info-final", [bench.config.blkctl, "info", "--segments", "--color=never", bench.backing])
-    result = run(bench, "blkctl-check", [bench.config.blkctl, "check", "--color=never", bench.backing],
+    run(bench, "blkctl-info-final", [bench.config.msfblkctl, "info", "--segments", "--color=never", bench.backing])
+    result = run(bench, "blkctl-check", [bench.config.msfblkctl, "check", "--color=never", bench.backing],
                  check=False)
     # Exit 1 means no errors and a tail that the next open replays (ADR-11).
     bench.gate("blkctl_check", result.returncode in (0, 1), f"exit {result.returncode}")
@@ -923,9 +923,9 @@ def teardown(bench: Bench, succeeded: bool) -> None:
 
 def record_failed_backing(bench: Bench) -> None:
     if bench.backing_kind == "block-device" or bench.backing.exists():
-        run(bench, "blkctl-info-failed", [bench.config.blkctl, "info", "--segments", "--color=never", bench.backing],
+        run(bench, "blkctl-info-failed", [bench.config.msfblkctl, "info", "--segments", "--color=never", bench.backing],
             check=False)
-        run(bench, "blkctl-check-failed", [bench.config.blkctl, "check", "--color=never", bench.backing], check=False)
+        run(bench, "blkctl-check-failed", [bench.config.msfblkctl, "check", "--color=never", bench.backing], check=False)
 
 
 def release_shared_backing(bench: Bench) -> None:

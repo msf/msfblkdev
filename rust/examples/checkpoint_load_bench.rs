@@ -5,12 +5,12 @@
 //! `open_readonly` and `open_live` on it.
 //!
 //! ```sh
-//! block-storage-ublk format /tmp/big.img --size-mib 512000 --prealloc-mib 30720 \
+//! msfblkd format /tmp/big.img --size-mib 512000 --prealloc-mib 30720 \
 //!     --min-logical-fill-factor 5
 //! checkpoint_load_bench fill /tmp/big.img
 //! checkpoint_load_bench time /tmp/big.img 3
 //! ```
-use block_storage::{
+use msfblk::{
     DEFAULT_FORMAT_WRITE_BUFFER_BYTES, VolumeOpenOptions, open_live_with_options, open_readonly,
 };
 use std::{env, io, path::Path, time::Instant};

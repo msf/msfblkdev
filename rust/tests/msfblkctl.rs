@@ -1,5 +1,5 @@
-//! `blkctl info` and `blkctl check` exit codes and output on images the engine wrote.
-use block_storage::{FormatOptions, format_with_options, open_live};
+//! `msfblkctl info` and `msfblkctl check` exit codes and output on images the engine wrote.
+use msfblk::{FormatOptions, format_with_options, open_live};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -60,8 +60,8 @@ fn written_image(fixture: &Fixture) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-fn blkctl(args: &[&str], backing: &Path) -> io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_blkctl"))
+fn msfblkctl(args: &[&str], backing: &Path) -> io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_msfblkctl"))
         .args(args)
         .arg(backing)
         .output()
@@ -83,7 +83,7 @@ fn flip_byte(path: &Path, offset: u64) -> io::Result<()> {
 fn clean_image_reports_exit_zero_for_info_and_check() -> io::Result<()> {
     let fixture = Fixture::new("clean")?;
     let image = written_image(&fixture)?;
-    let info = blkctl(&["info", "--color=never"], &image)?;
+    let info = msfblkctl(&["info", "--color=never"], &image)?;
     assert_eq!(info.status.code(), Some(0), "{info:?}");
     let text = stdout(&info);
     for expected in [
@@ -94,7 +94,7 @@ fn clean_image_reports_exit_zero_for_info_and_check() -> io::Result<()> {
     ] {
         assert!(text.contains(expected), "missing {expected:?} in\n{text}");
     }
-    let table = blkctl(&["info", "--segments", "--blocks"], &image)?;
+    let table = msfblkctl(&["info", "--segments", "--blocks"], &image)?;
     assert_eq!(table.status.code(), Some(0), "{table:?}");
     let text = stdout(&table);
     let mapped = text
@@ -106,7 +106,7 @@ fn clean_image_reports_exit_zero_for_info_and_check() -> io::Result<()> {
         Some(&["mapped", "256", "blocks", "100.0%", "of", "logical"][..])
     );
     assert!(stdout(&table).contains("SEAL_LSN"));
-    let check = blkctl(&["check"], &image)?;
+    let check = msfblkctl(&["check"], &image)?;
     assert_eq!(check.status.code(), Some(0), "{check:?}");
     assert!(stdout(&check).contains("result     no errors"), "{check:?}");
     Ok(())
@@ -120,10 +120,10 @@ fn check_exits_one_while_a_tail_awaits_replay() -> io::Result<()> {
     volume.write_block(0, &payload(1000))?;
     volume.flush()?;
     drop(volume);
-    let check = blkctl(&["check"], &image)?;
+    let check = msfblkctl(&["check"], &image)?;
     assert_eq!(check.status.code(), Some(1), "{check:?}");
     assert!(stdout(&check).contains("user 1 records"), "{check:?}");
-    let info = blkctl(&["info"], &image)?;
+    let info = msfblkctl(&["info"], &image)?;
     assert_eq!(info.status.code(), Some(0), "{info:?}");
     assert!(stdout(&info).contains("user 1 records"), "{info:?}");
     Ok(())
@@ -142,7 +142,7 @@ fn damage_exits_four_and_names_the_block() -> io::Result<()> {
         .position(|candidate| *candidate == marked)
         .expect("the marked payload is in the image");
     flip_byte(&image, (block * BLOCK + 9) as u64)?;
-    let check = blkctl(&["check"], &image)?;
+    let check = msfblkctl(&["check"], &image)?;
     assert_eq!(check.status.code(), Some(4), "{check:?}");
     let expected = format!("block {block} LSN ");
     let text = stdout(&check);
@@ -157,7 +157,7 @@ fn damage_exits_four_and_names_the_block() -> io::Result<()> {
 
     // A damaged descriptor: info still prints the view from the other root.
     flip_byte(&image, 100)?;
-    let info = blkctl(&["info"], &image)?;
+    let info = msfblkctl(&["info"], &image)?;
     assert_eq!(info.status.code(), Some(4), "{info:?}");
     let text = stdout(&info);
     assert!(
@@ -172,10 +172,10 @@ fn check_refuses_a_live_backing_that_info_still_reads() -> io::Result<()> {
     let fixture = Fixture::new("live")?;
     let image = written_image(&fixture)?;
     let volume = open_live(&image)?;
-    let check = blkctl(&["check"], &image)?;
+    let check = msfblkctl(&["check"], &image)?;
     assert_eq!(check.status.code(), Some(8), "{check:?}");
     assert!(String::from_utf8_lossy(&check.stderr).contains("owned by a live volume"));
-    let info = blkctl(&["info"], &image)?;
+    let info = msfblkctl(&["info"], &image)?;
     assert_eq!(info.status.code(), Some(0), "{info:?}");
     drop(volume);
     Ok(())
@@ -195,7 +195,7 @@ fn unusable_input_exits_eight() -> io::Result<()> {
         (&["frobnicate"][..], &zeroes),
         (&["check", "--segments"][..], &zeroes),
     ] {
-        let output = blkctl(args, path)?;
+        let output = msfblkctl(args, path)?;
         assert_eq!(output.status.code(), Some(8), "{args:?} {output:?}");
         assert!(!output.stderr.is_empty(), "{args:?}");
     }

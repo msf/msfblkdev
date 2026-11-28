@@ -22,7 +22,7 @@ const GROUPS: [TestGroup; 7] = [
     },
     TestGroup {
         label: "binary",
-        target: "--bin=block-storage-ublk",
+        target: "--bin=msfblkd",
     },
     TestGroup {
         label: "lab",
@@ -33,12 +33,12 @@ const GROUPS: [TestGroup; 7] = [
         target: "--bin=block-storage-mount",
     },
     TestGroup {
-        label: "blkctl",
-        target: "--bin=blkctl",
+        label: "msfblkctl",
+        target: "--bin=msfblkctl",
     },
     TestGroup {
-        label: "blkctl-cli",
-        target: "--test=blkctl",
+        label: "msfblkctl-cli",
+        target: "--test=msfblkctl",
     },
     TestGroup {
         label: "doc",

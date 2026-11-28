@@ -1,7 +1,7 @@
 use super::*;
 use crate::database_io::{BlockCounters, parse_block_stat};
-use block_storage::io_accounting;
 use commands::CapturedCommand;
+use msfblk::io_accounting;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 #[cfg(test)]

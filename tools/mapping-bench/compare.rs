@@ -1,5 +1,5 @@
 //! Same driver compiled against each release tag; only adapter.rs differs.
-use block_storage::{Volume, VolumeOpenOptions, format, open_with_options};
+use msfblk::{Volume, VolumeOpenOptions, format, open_with_options};
 use std::{
     fs::{self, OpenOptions},
     io,

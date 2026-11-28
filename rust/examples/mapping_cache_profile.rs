@@ -1,5 +1,5 @@
 //! Reproducible ADR-07 probes using only owned temporary regular files.
-use block_storage::{Volume, VolumeOpenOptions, format, open_live, open_live_with_options};
+use msfblk::{Volume, VolumeOpenOptions, format, open_live, open_live_with_options};
 use std::{
     fs::{self, OpenOptions},
     io,

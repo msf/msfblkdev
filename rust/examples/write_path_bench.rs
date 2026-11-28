@@ -7,7 +7,7 @@
 //! hyperfine --prepare 'rm -f B && write_path_bench format B 4096 6144' \
 //!     'write_path_bench write B 262144 64 1'
 //! ```
-use block_storage::{format, open_live};
+use msfblk::{format, open_live};
 use std::{env, fs::OpenOptions, io, os::unix::fs::OpenOptionsExt, path::Path};
 
 const MIB: u64 = 1 << 20;

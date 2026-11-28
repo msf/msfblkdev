@@ -260,7 +260,7 @@ impl Lab<'_> {
     fn inspect(&mut self) -> io::Result<()> {
         self.validate_backing()?;
         for (label, subcommand) in [("blkctl-info", "info"), ("blkctl-check", "check")] {
-            let mut command = Command::new(&self.blkctl_executable);
+            let mut command = Command::new(&self.msfblkctl_executable);
             command
                 .args([subcommand, "--color=never"])
                 .arg(self.backing_path());

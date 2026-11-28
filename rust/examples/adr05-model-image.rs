@@ -1,5 +1,5 @@
 //! Capture one accounted format-4 append and read the modeled cuts through production recovery.
-use block_storage::{
+use msfblk::{
     FormatOptions, VolumeOpenOptions, format_with_options, io_accounting, open_live,
     open_live_with_accounting,
 };

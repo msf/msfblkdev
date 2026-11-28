@@ -7,7 +7,7 @@ block; the backing has 32 blocks. The remaining image bytes are zero.
 Captured on 2026-09-18 with:
 
 ```sh
-cargo run --manifest-path rust/Cargo.toml --bin block-storage-ublk -- \
+cargo run --manifest-path rust/Cargo.toml --bin msfblkd -- \
   format <new-temporary-file> --size-bytes 4096 --prealloc-bytes 131072
 ```
 

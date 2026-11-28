@@ -1,6 +1,12 @@
-.PHONY: setup-blockcheck-host setup-sqlite build build-rust build-ext4 lint lint-rust test test-acceptance test-ublk-fio test-ext4 check-ext4 test-xfs check-xfs check-sqlite check-sqlite-ext4 test-sqlite test-sqlite-ext4 test-sqlite-ext4-one test-rust
+.PHONY: setup-blockcheck-host setup-sqlite build bin build-rust build-ext4 lint lint-rust test test-acceptance test-ublk-fio test-ext4 check-ext4 test-xfs check-xfs check-sqlite check-sqlite-ext4 test-sqlite test-sqlite-ext4 test-sqlite-ext4-one test-rust
 
-build: build-rust
+build: build-rust bin
+
+# Release daemon and inspection tool, linked from ./bin so you don't need to look in rust/target.
+bin:
+	@cd rust && cargo build --locked --release --bin msfblkd --bin msfblkctl
+	@mkdir -p bin
+	@for name in msfblkd msfblkctl; do ln -sf ../rust/target/release/$$name bin/$$name; done
 
 build-rust: build-ext4
 
@@ -60,10 +66,10 @@ test-python:
 BENCH_DAEMON_PROFILE := $(if $(filter 1,$(PROFILE)),profiling,release)
 bench-aged-sqlite:
 	@cd rust && $(if $(filter 1,$(PROFILE)),RUSTFLAGS="-C force-frame-pointers=yes") \
-		cargo build --locked --profile $(BENCH_DAEMON_PROFILE) --bin block-storage-ublk --bin blkctl
+		cargo build --locked --profile $(BENCH_DAEMON_PROFILE) --bin msfblkd --bin msfblkctl
 	@python3 -B tools/aged-sqlite/run.py \
-		--daemon rust/target/$(BENCH_DAEMON_PROFILE)/block-storage-ublk \
-		--blkctl rust/target/$(BENCH_DAEMON_PROFILE)/blkctl \
+		--daemon rust/target/$(BENCH_DAEMON_PROFILE)/msfblkd \
+		--msfblkctl rust/target/$(BENCH_DAEMON_PROFILE)/msfblkctl \
 		$(if $(filter 1,$(PROFILE)),--perf) $(BENCH_ARGS)
 
 # Aged SQLite matrix on the RAM-backed LVM layout (sudo tools/aged-sqlite/ram-lvm.sh setup first).
@@ -73,10 +79,10 @@ bench-aged-sqlite:
 .PHONY: bench-aged-matrix
 bench-aged-matrix:
 	@cd rust && $(if $(filter 1,$(PROFILE)),RUSTFLAGS="-C force-frame-pointers=yes") \
-		cargo build --locked --profile $(BENCH_DAEMON_PROFILE) --bin block-storage-ublk --bin blkctl
+		cargo build --locked --profile $(BENCH_DAEMON_PROFILE) --bin msfblkd --bin msfblkctl
 	@python3 -B tools/aged-sqlite/matrix.py \
-		--daemon $(CURDIR)/rust/target/$(BENCH_DAEMON_PROFILE)/block-storage-ublk \
-		--run-arg=--blkctl=$(CURDIR)/rust/target/$(BENCH_DAEMON_PROFILE)/blkctl \
+		--daemon $(CURDIR)/rust/target/$(BENCH_DAEMON_PROFILE)/msfblkd \
+		--run-arg=--msfblkctl=$(CURDIR)/rust/target/$(BENCH_DAEMON_PROFILE)/msfblkctl \
 		$(if $(filter 1,$(PROFILE)),--run-arg=--perf) $(MATRIX_ARGS)
 
 # Engine write path under hyperfine: seeded random 4 KiB writes on a fresh tmpfs backing per run,
@@ -90,20 +96,20 @@ bench-write-path:
 # access, not root. See tools/device-backing/nested-ublk.sh.
 .PHONY: test-device-backing
 test-device-backing:
-	@cd rust && cargo build --locked --release --bin block-storage-ublk --bin blkctl
+	@cd rust && cargo build --locked --release --bin msfblkd --bin msfblkctl
 	@timeout --kill-after=10s 300s tools/device-backing/nested-ublk.sh rust/target/release
 
 # Linux, opt-in: one disposable regular file. The timeout covers I/O, not compilation.
-# blkctl then prints the closed backing's state and checks it (ADR-11).
+# msfblkctl then prints the closed backing's state and checks it (ADR-11).
 .PHONY: test-compaction-small
 test-compaction-small:
 	@cd rust && cargo test --locked --release --test compaction_small --no-run
-	@cd rust && cargo build --locked --release --bin blkctl
+	@cd rust && cargo build --locked --release --bin msfblkctl
 	@set -eu; dir=$$(mktemp -d); trap 'rm -rf -- "$$dir"' EXIT; \
 		cd rust && BLOCK_STORAGE_SMALL_FIXTURE="$$dir" timeout --kill-after=5s 120s \
 		cargo test --locked --release --test compaction_small -- --ignored --nocapture; \
-		timeout --kill-after=5s 60s target/release/blkctl info --segments "$$dir/backing.img"; \
-		timeout --kill-after=5s 60s target/release/blkctl check "$$dir/backing.img"
+		timeout --kill-after=5s 60s target/release/msfblkctl info --segments "$$dir/backing.img"; \
+		timeout --kill-after=5s 60s target/release/msfblkctl check "$$dir/backing.img"
 
 # Focused format-4 recovery test. No QEMU, ublk or second disk required.
 .PHONY: test-fault-model test-dst test-fault
@@ -127,12 +133,12 @@ test-acceptance:
 
 # Privileged and opt-in: preflight refuses to create resources without ublk access.
 test-ublk-fio:
-	@cd rust && cargo build --quiet --features test-failpoints,lab --bin block-storage-ublk --bin block-storage-lab
+	@cd rust && cargo build --quiet --features test-failpoints,lab --bin msfblkd --bin block-storage-lab
 	@cd rust && cargo run --quiet --features test-failpoints,lab --bin block-storage-lab -- ublk-fio
 
 # Build as the normal user. The operator installs only the separate mount helper.
 build-ext4:
-	@cd rust && cargo build --quiet --bin block-storage-ublk --bin block-storage-mount --bin blkctl
+	@cd rust && cargo build --quiet --bin msfblkd --bin block-storage-mount --bin msfblkctl
 	@cd rust && cargo build --quiet --features lab --bin block-storage-lab
 
 # Checks prerequisites without creating a backing image, device, or mount.

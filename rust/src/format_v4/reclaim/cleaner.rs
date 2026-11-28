@@ -121,7 +121,7 @@ impl CleanerHandle {
             fail_next_scan: false,
         };
         let thread = std::thread::Builder::new()
-            .name("block-storage-cleaner".to_owned())
+            .name("msfblk-cleaner".to_owned())
             .spawn(move || cleaner.run())?;
         Ok(Self {
             commands: command_sender,

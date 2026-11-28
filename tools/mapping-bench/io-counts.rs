@@ -1,5 +1,5 @@
 //! Count backing operations for bounded writes and report final close separately.
-use block_storage::{VolumeOpenOptions, format, io_accounting, open_with_accounting};
+use msfblk::{VolumeOpenOptions, format, io_accounting, open_with_accounting};
 use std::{fs, io, path::Path, time::Instant};
 
 include!("options.rs");

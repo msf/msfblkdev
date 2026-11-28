@@ -38,7 +38,7 @@ fn current_exe_child(name: &str, env_name: &str) -> Command {
 
 #[test]
 fn command_construction_is_exact_and_bounded() {
-    let daemon = Path::new("/x/block-storage-ublk");
+    let daemon = Path::new("/x/msfblkd");
     let backing = Path::new("/tmp/owned/backing.img");
     let lab = Path::new("/x/block-storage-lab");
     let owned_dir = Path::new("/tmp/owned");
@@ -81,7 +81,7 @@ fn fixed_format_worker_preserves_exact_sub_mib_geometry_and_refuses_replacement(
         format_fixture(&path).unwrap_err().kind(),
         io::ErrorKind::AlreadyExists
     );
-    let volume = block_storage::open_live(&path)?;
+    let volume = msfblk::open_live(&path)?;
     let usage = volume.space_usage()?;
     assert_eq!(usage.volume_bytes, 4_194_304);
     assert_eq!(usage.segment_bytes, 131_072);
@@ -696,11 +696,7 @@ fn preflight_failure_creates_no_evidence_temp_or_device_resource() {
     fs::copy(std::env::current_exe().unwrap(), &paths.current_exe).unwrap();
     fs::copy(
         std::env::current_exe().unwrap(),
-        paths
-            .current_exe
-            .parent()
-            .unwrap()
-            .join("block-storage-ublk"),
+        paths.current_exe.parent().unwrap().join("msfblkd"),
     )
     .unwrap();
     let error = run_at(paths.clone(), Duration::from_secs(2)).unwrap_err();
