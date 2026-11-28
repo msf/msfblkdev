@@ -27,6 +27,17 @@ use std::time::Duration;
 /// cleaner window before it fails.
 const PRESSURE_WAIT: Duration = Duration::from_secs(60);
 
+/// Payloads one maintenance step copies. A whole window took about 1 ms of writer time at 80%
+/// fill, and every request waited for it; a chunk of 64 takes about a quarter of that and costs
+/// one record footer per 64 copies.
+const APPLY_CHUNK_PAYLOADS: usize = 64;
+
+/// Copy debt, in windows, past which a write waits for the cleaner (the stop zone). Between one
+/// window and this, each write runs one step without waiting (the slowdown zone), as RocksDB's
+/// write controller slows writes before it stops them. At the throttle floor every write that
+/// owes more than one window waits.
+const THROTTLE_HARD_WINDOWS: u64 = 4;
+
 /// Extra steps a held-back write may run beyond two per window of one victim: a selection, the
 /// publications that free the previous victims and a few waits for the cleaner.
 const THROTTLE_EXTRA_STEPS: u32 = 8;
@@ -92,6 +103,8 @@ pub(crate) struct Reclaim {
     pub(super) discards_in_flight: usize,
     active: ActiveProgress,
     debt: CleaningDebt,
+    /// Payloads of the queue's front window already applied, in LBA order.
+    applied_payloads: usize,
     /// Whether writes wait for the active cleaner's debt. Tests that build a full log with
     /// writes turn it off, so that the writes leave the log as they wrote it.
     throttle: bool,
@@ -130,6 +143,7 @@ impl Reclaim {
             discards_in_flight: 0,
             active: ActiveProgress::default(),
             debt: CleaningDebt::default(),
+            applied_payloads: 0,
             throttle: true,
             batched: true,
         })
@@ -259,11 +273,42 @@ impl Volume {
             self.log.segments.allocatable_count(),
         );
         self.reclaim.debt.admit(1, ramp);
+        let window = u64::from(CleanerShape::window_blocks(geometry));
+        if !self.reclaim.debt.exceeds(window) {
+            return Ok(());
+        }
+        let at_floor = self.log.segments.allocatable_count() <= watermarks.floor();
+        let hard = window * THROTTLE_HARD_WINDOWS;
+        if at_floor {
+            self.hold_write(window)
+        } else if self.reclaim.debt.exceeds(hard) {
+            self.hold_write(hard)
+        } else {
+            self.soft_throttle_step()
+        }
+    }
+
+    /// The slowdown zone: the write runs one active step, a chunk of copies at most, and never
+    /// waits for the cleaner's reads. Spread over many writes, this pays the debt in small steps.
+    fn soft_throttle_step(&mut self) -> io::Result<()> {
+        self.reclaim.stats.throttle_steps += 1;
+        match self.maintain(SelectionMode::Active) {
+            Ok(_) => Ok(()),
+            // A publication that does not fit; admission decides whether the write fits.
+            Err(error) if !self.is_failed() && error.raw_os_error() == Some(libc::ENOSPC) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The stop zone: the write runs active steps, and waits for the cleaner's reads, until the
+    /// debt is back at `hard_blocks`.
+    fn hold_write(&mut self, hard_blocks: u64) -> io::Result<()> {
+        let geometry = self.log.geometry;
         let window = CleanerShape::window_blocks(geometry);
         let step_limit = 2 * geometry.blocks_per_segment.div_ceil(window) + THROTTLE_EXTRA_STEPS;
         // Bounded by `step_limit`: past it the write goes on and the next write continues.
         for _ in 0..step_limit {
-            if !self.reclaim.debt.exceeds(u64::from(window)) || !self.active_cleaner() {
+            if !self.reclaim.debt.exceeds(hard_blocks) || !self.active_cleaner() {
                 return Ok(());
             }
             self.reclaim.stats.throttle_steps += 1;
@@ -524,8 +569,19 @@ impl Volume {
         // the writer copies.
         let dispatched = self.dispatch_scan()?;
         if let Some(buffer) = self.reclaim.queue.pop_front() {
-            let result = self.apply_buffer(&buffer);
-            self.reclaim.pool.push(buffer);
+            // Background steps copy one chunk, so the request loop runs between chunks instead
+            // of waiting for a whole window. A write under pressure waits for the space anyway.
+            let chunk = if mode == SelectionMode::Pressure {
+                usize::MAX
+            } else {
+                APPLY_CHUNK_PAYLOADS
+            };
+            let result = self.apply_chunk(&buffer, chunk);
+            if matches!(result, Ok(false)) {
+                self.reclaim.queue.push_front(buffer);
+            } else {
+                self.reclaim.pool.push(buffer);
+            }
             result?;
             return Ok(MaintenanceStep::Applied);
         }
@@ -722,16 +778,33 @@ impl Volume {
     }
 
     /// Validates one scanned window against live state and appends the accepted copies.
+    #[cfg(test)]
     pub(crate) fn apply_buffer(&mut self, buffer: &ProposalBuffer) -> io::Result<()> {
+        self.apply_chunk(buffer, usize::MAX).map(|done| {
+            assert!(done, "an unlimited chunk applies the whole window");
+        })
+    }
+
+    /// Applies the next `chunk` payloads of a scanned window, and its metadata entries with the
+    /// last chunk. Returns whether the window is done.
+    fn apply_chunk(&mut self, buffer: &ProposalBuffer, chunk: usize) -> io::Result<bool> {
         let victim = buffer.victim;
         let segments = &self.log.segments;
         if segments.state(victim) != crate::format_v4::segment_table::SegmentState::Sealed
             || segments.seal_lsn(victim) != buffer.seal_lsn
         {
             self.reclaim.stats.proposals_rejected_source += 1;
-            return Ok(());
+            self.reclaim.applied_payloads = 0;
+            return Ok(true);
         }
-        self.copy_payloads(buffer)?;
+        let start = self.reclaim.applied_payloads;
+        let end = start.saturating_add(chunk).min(buffer.payload_count());
+        self.copy_payloads(buffer, start..end)?;
+        if end < buffer.payload_count() {
+            self.reclaim.applied_payloads = end;
+            return Ok(false);
+        }
+        self.reclaim.applied_payloads = 0;
         for entry in buffer.entries() {
             match *entry {
                 Entry::Payload { .. } => {}
@@ -752,7 +825,7 @@ impl Volume {
         if buffer.last_window {
             self.finish_victim(victim);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn finish_victim(&mut self, victim: u32) {
@@ -775,11 +848,21 @@ impl Volume {
         }
     }
 
-    /// Filters the window's payloads against current mappings and buffered writes, then packs
-    /// the survivors into records on the Relocation head without copying their bytes.
-    fn copy_payloads(&mut self, buffer: &ProposalBuffer) -> io::Result<()> {
+    /// Filters `range` of the window's payloads, in LBA order, against current mappings and
+    /// buffered writes, then packs the survivors into records on the Relocation head without
+    /// copying their bytes.
+    fn copy_payloads(
+        &mut self,
+        buffer: &ProposalBuffer,
+        range: std::ops::Range<usize>,
+    ) -> io::Result<()> {
         let mut accepted = 0;
-        for (index, entry) in buffer.sorted_payloads().enumerate() {
+        let chunk = buffer
+            .sorted_payloads()
+            .enumerate()
+            .skip(range.start)
+            .take(range.len());
+        for (index, entry) in chunk {
             let Entry::Payload {
                 lba, source_block, ..
             } = entry

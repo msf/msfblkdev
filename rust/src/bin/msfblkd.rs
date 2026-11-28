@@ -1138,7 +1138,11 @@ impl<'c> Maintenance<'c> {
         } else {
             SelectionMode::Idle
         };
-        let step = volume.maintain_for(mode, self.slice, self.clock);
+        // Under requests, one step per tick: a step copies at most one chunk, so a request waits
+        // for at most one chunk of cleaning. Writes that find the cleaner behind run more steps
+        // themselves (see `Volume::throttle_write`). Idle gaps get the whole slice.
+        let slice = if idle { self.slice } else { Duration::ZERO };
+        let step = volume.maintain_for(mode, slice, self.clock);
         let lateness = self.scheduler.maintained(now);
         if lateness > self.slice {
             log_debug!(

@@ -4,6 +4,33 @@
 //! proposal storage, so payload bytes are never copied between arenas. The writer side
 //! (`volume/reclaim.rs`) validates every proposal against the live state, appends accepted
 //! copies on the Relocation head and frees a victim only through two publications.
+//!
+//! # Cleaning strategy
+//!
+//! Cleaning has two modes. A third, pressure cleaning, is only the last resort for a write that
+//! does not fit.
+//!
+//! - **Idle** runs in gaps between requests. It takes old, mostly dead victims (cost-benefit,
+//!   `select`) and stops when half the log is free or no segment is a quarter dead.
+//! - **Active** turns on when free segments fall a few segments above the throttle floor
+//!   (`scheduler::ActiveWatermarks`) and runs until the stop threshold. It starts late on
+//!   purpose: the longer overwrites run first, the more dead blocks each victim holds. It takes
+//!   the emptiest victim and may spend the reserve, because one victim is cleaned at a time and
+//!   user admission never takes the reserve.
+//!
+//! Active cleaning gets the writer's time in two ways:
+//!
+//! - Between requests, the daemon runs one step per tick. A step copies at most one chunk
+//!   (`APPLY_CHUNK_PAYLOADS`), so a request waits behind at most one chunk.
+//! - Inside writes, as a write controller (`debt`). Each user block admitted while the active
+//!   cleaner runs adds the copies that keep free space level, `live / gain` for the current
+//!   victim, raised by a ramp as free space nears the throttle floor. Past one window of debt a
+//!   write runs one step without waiting (slowdown). Past four windows, or at the floor, it waits
+//!   for the cleaner (stop). Writes slow down gradually instead of meeting a wall.
+//!
+//! Freeing is batched: up to eight cleaned victims share one pair of checkpoints, and the
+//! checkpoint interval grows with the dirty mapping pages, so that checkpoints, which write every
+//! dirty page, stay a small part of the log's writes (`Volume::checkpoint_due`).
 use super::budget::CleanerShape;
 use crate::{AlignedBlock, BLOCK_SIZE};
 use std::io;
@@ -161,6 +188,10 @@ impl ProposalBuffer {
             self.payload_count += 1;
         }
         self.entry_count += 1;
+    }
+
+    pub(crate) fn payload_count(&self) -> usize {
+        self.payload_count
     }
 
     /// Payload entries in LBA order, as the writer packs them.
