@@ -1245,6 +1245,13 @@ fn run_queue(
     }
     queue.wait_and_handle_io(|queue, tag, context| {
         if context.is_tgt_io() {
+            // Nothing is re-armed once the queue stops. libublk leaves the loop only when the
+            // submission queue is empty after the last command aborted, and a timer or poll
+            // pushed here would keep it non-empty; its completion would push the next one, and
+            // the queue would never exit (BUG-5).
+            if queue.is_stopping() {
+                return;
+            }
             let now = clock.now();
             let operation = UblkIOCtx::user_data_to_op(context.user_data());
             let rearm = match operation {
@@ -1306,6 +1313,9 @@ fn run_queue(
             if queue_error.is_none() {
                 queue_error = Some(ublk_error(error));
             }
+        }
+        if queue.is_stopping() {
+            return;
         }
         if let Err(error) = maintenance.request_completed(queue, clock.now()) {
             drain.queue_failed.store(true, Ordering::Release);
