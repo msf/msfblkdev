@@ -82,17 +82,24 @@ impl Volume {
         let record_bytes =
             (payloads + payloads.div_ceil(MAXIMUM_PAYLOAD_BLOCKS)) as u64 * BLOCK_SIZE as u64;
         let since_checkpoint = self.log.blocks_since_checkpoint * BLOCK_SIZE as u64;
-        let unrelated_dirty = self
-            .mapping
-            .cache
-            .dirty_pages()
-            .filter(|(page_id, _)| {
-                self.write_buffer
-                    .lbas
-                    .binary_search_by(|lba| (lba / ENTRIES_PER_PAGE as u32).cmp(page_id))
-                    .is_err()
-            })
-            .count();
+        // Dirty pages this buffer does not touch: all dirty pages minus the touched ones that
+        // are dirty. Counting from the buffer's side costs one lookup per touched page; walking
+        // the cache cost one cache miss per resident slot on every release.
+        let unrelated_dirty = self.mapping.cache.dirty_count() - self.touched_dirty_pages();
+        debug_assert_eq!(
+            unrelated_dirty,
+            self.mapping
+                .cache
+                .dirty_pages()
+                .filter(|(page_id, _)| {
+                    self.write_buffer
+                        .lbas
+                        .binary_search_by(|lba| (lba / ENTRIES_PER_PAGE as u32).cmp(page_id))
+                        .is_err()
+                })
+                .count(),
+            "the union count matches a scan of the cache"
+        );
         let pressure =
             unrelated_dirty + self.buffered_pages > self.mapping.cache.snapshot().sizing.capacity;
         if pressure || since_checkpoint + record_bytes > self.checkpoint_after_bytes {
@@ -103,6 +110,25 @@ impl Volume {
             }
         }
         Ok(())
+    }
+
+    /// Distinct mapping pages of the buffered LBAs that are already dirty. The LBAs are sorted,
+    /// so equal pages are adjacent.
+    fn touched_dirty_pages(&self) -> usize {
+        debug_assert!(
+            self.write_buffer.lbas.is_sorted(),
+            "release sorts the buffer first"
+        );
+        let mut previous = None;
+        let mut dirty = 0;
+        for &lba in &self.write_buffer.lbas {
+            let page_id = lba / ENTRIES_PER_PAGE as u32;
+            if previous != Some(page_id) {
+                previous = Some(page_id);
+                dirty += usize::from(self.mapping.cache.is_dirty(page_id));
+            }
+        }
+        dirty
     }
 
     fn write_record(&mut self, range: std::ops::Range<usize>) -> io::Result<()> {

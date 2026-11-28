@@ -349,6 +349,14 @@ impl MappingCache {
     }
 
     /// The number of dirty resident pages, without scanning the slots.
+    /// Whether `page_id` is resident and dirty: one lookup, no slot scan.
+    pub(super) fn is_dirty(&self, page_id: u32) -> bool {
+        self.lookup.get(&page_id).is_some_and(|&slot| {
+            let slot = usize::try_from(slot).expect("slot fits usize");
+            self.slots[slot].dirty
+        })
+    }
+
     pub(super) fn dirty_count(&self) -> usize {
         debug_assert_eq!(
             self.dirty_slots,
