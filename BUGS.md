@@ -5,10 +5,6 @@ GitHub issues are disabled on `msf/msfblkdev`, so we track them here.
 
 Each entry names the code sites, what is verified and what is inferred, and a proposed fix.
 
-Longer entries have their own file:
-
-- [BUG-PERF-1](BUG-PERF-1-RELEASE-DIRTY-SCAN.md): every record release scans the whole mapping cache.
-
 ## Not yet a bug: segments sit 8 KiB off device alignment
 
 Segments start at block 2, after the two descriptors, so they sit 8 KiB off natural device

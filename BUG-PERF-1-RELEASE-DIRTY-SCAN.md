@@ -1,7 +1,13 @@
 # BUG-PERF-1: every record release scans the whole mapping cache
 
 Found on 2026-11-28 in the v2.4 benchmark matrix
-([docs/results/2026-11-28-v2.4-backings](docs/results/2026-11-28-v2.4-backings/README.md)). Not fixed.
+([docs/results/2026-11-28-v2.4-backings](docs/results/2026-11-28-v2.4-backings/README.md)).
+
+Fixed in v2.6. `5c6221a` counts the union as `dirty_count()` minus the buffer's touched pages that
+are already dirty, one lookup per touched page. `d38201e` does the same for the discard path, the
+other per-call scan that `21c00fd` left in place. Debug builds still compare both results with the
+old scan. Measured with `write_path_bench`, 30,000 random 4 KiB writes with a flush after each:
+1.37 times faster, user CPU from 166 ms to 79 ms.
 
 ## Symptom
 
