@@ -62,6 +62,34 @@ fn grouped_and_serial_releases_write_identical_backings() -> io::Result<()> {
 }
 
 #[test]
+fn a_default_buffer_holds_three_full_records_and_releases_them_when_full() -> io::Result<()> {
+    let backing = TemporaryBacking::new()?;
+    format_segments(&backing, PAGES * 336, 8, 2048)?;
+    let options = VolumeOpenOptions {
+        write_buffer_bytes: crate::DEFAULT_FORMAT_WRITE_BUFFER_BYTES,
+        ..VolumeOpenOptions::default()
+    };
+    let mut volume = open_live_with_options(&backing.0, options)?;
+    // 4 MiB is 1,024 blocks; open rounds it down to three records of 338 payloads.
+    let buffer_blocks = 3 * crate::MAXIMUM_PAYLOAD_BLOCKS as u32;
+    assert_eq!(
+        volume.heap_budget().write_buffer_bytes,
+        u64::from(buffer_blocks) * BLOCK_SIZE as u64
+    );
+    for index in 0..buffer_blocks {
+        volume.write_block(index * 7, &[1; BLOCK_SIZE])?;
+        let full = index + 1 == buffer_blocks;
+        let stats = volume.release_stats();
+        assert_eq!(stats.records, if full { 3 } else { 0 }, "write {index}");
+        assert_eq!(
+            stats.payloads,
+            if full { u64::from(buffer_blocks) } else { 0 }
+        );
+    }
+    volume.close()
+}
+
+#[test]
 fn a_short_middle_write_latches_and_installs_no_record_of_the_group() -> io::Result<()> {
     let backing = TemporaryBacking::new()?;
     format_segments(&backing, PAGES * 336, 8, 2048)?;

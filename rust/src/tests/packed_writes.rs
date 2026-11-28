@@ -63,8 +63,15 @@ fn packed_buffers_cross_record_boundaries_with_one_log_flush() -> io::Result<()>
         let reader = unsafe { Reader::create(&ledger.0, 128 << 20)? };
         // SAFETY: same private inode lifetime as the reader above.
         let writer = unsafe { Writer::open(&ledger.0)? };
+        // Room for every payload: open rounds the buffer down to whole records. The larger
+        // buffer needs a heap above the default 1% of this small volume.
+        let buffer_blocks = u64::from(payloads + 1).next_multiple_of(MAXIMUM_PAYLOAD_BLOCKS as u64);
         let options = VolumeOpenOptions {
-            write_buffer_bytes: u64::from(payloads + 1) * BLOCK_SIZE as u64,
+            write_buffer_bytes: buffer_blocks * BLOCK_SIZE as u64,
+            heap: HeapBudgetOptions {
+                total_bytes: Some(64 << 20),
+                ..HeapBudgetOptions::default()
+            },
             ..VolumeOpenOptions::default()
         };
         let mut volume = open_live_with_accounting(&backing.0, options, writer)?;
@@ -143,7 +150,9 @@ fn incompatible_cache_or_checkpoint_budget_is_rejected_before_recovery_writes() 
     // Open would sanitize this tail if configuration validation happened too late.
     file.write_all_at(&[0x5a; BLOCK_SIZE], 16 * BLOCK_SIZE as u64)?;
     let before = std::fs::read(&backing.0)?;
-    let minimum = Sizing::for_capacity(1024).unwrap().allocated_bytes as u64;
+    // A 4 MiB buffer rounds down to three full records.
+    let buffer_blocks = 3 * MAXIMUM_PAYLOAD_BLOCKS;
+    let minimum = Sizing::for_capacity(buffer_blocks).unwrap().allocated_bytes as u64;
     for options in [
         VolumeOpenOptions {
             write_buffer_bytes: 4 << 20,
@@ -174,7 +183,7 @@ fn incompatible_cache_or_checkpoint_budget_is_rejected_before_recovery_writes() 
         ..VolumeOpenOptions::default()
     };
     let volume = open_live_with_options(&backing.0, options)?;
-    assert_eq!(volume.mapping_stats().cache.sizing.capacity, 1024);
+    assert_eq!(volume.mapping_stats().cache.sizing.capacity, buffer_blocks);
     assert!(volume.heap_budget().allocated_bytes() <= volume.heap_budget().total_bytes);
     volume.close()
 }

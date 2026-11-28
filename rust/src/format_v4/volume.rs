@@ -68,11 +68,22 @@ fn segment_capacity(options: VolumeOpenOptions, geometry: Geometry) -> u32 {
     u32::try_from(segments.clamp(u64::from(geometry.segment_count), MAX_SEGMENTS)).expect("bounded")
 }
 
+/// The write buffer's capacity in blocks: the configured size within the device limit, rounded
+/// down to whole data records (`MAXIMUM_PAYLOAD_BLOCKS` payloads each), so a full release packs
+/// into full records: 4 MiB (1,024 blocks) becomes 1,014 blocks, three records. A buffer smaller
+/// than one record keeps its size; a one-block buffer is write-through.
 fn clamp_write_buffer_blocks(write_buffer_bytes: u64, geometry: Geometry) -> usize {
     let configured = (write_buffer_bytes / BLOCK_SIZE as u64).max(1);
     let capacity = u64::from(geometry.segment_count) * u64::from(geometry.blocks_per_segment);
     let device_limit = (capacity / WRITE_BUFFER_DEVICE_DIVISOR).max(1);
-    usize::try_from(configured.min(device_limit)).unwrap_or(1)
+    let blocks = configured.min(device_limit);
+    let record = crate::MAXIMUM_PAYLOAD_BLOCKS as u64;
+    let blocks = if blocks >= record {
+        blocks - blocks % record
+    } else {
+        blocks
+    };
+    usize::try_from(blocks).unwrap_or(1)
 }
 
 pub(crate) fn open(
