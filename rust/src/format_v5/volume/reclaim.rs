@@ -800,14 +800,13 @@ impl Volume {
         }
         self.reclaim.applied_payloads = 0;
         for entry in buffer.entries() {
-            match *entry {
+            match entry {
                 Entry::Payload { .. } => {}
                 Entry::Snapshot {
-                    slot,
                     page_id,
                     source_block,
                 } => {
-                    self.relocate_snapshot(buffer, slot, page_id, source_block)?;
+                    self.relocate_snapshot(buffer, page_id, source_block)?;
                 }
                 Entry::Metadata {
                     kind,
@@ -904,8 +903,7 @@ impl Volume {
     }
 
     fn accepted_payload(&self, buffer: &ProposalBuffer, index: usize) -> Entry {
-        let order = self.reclaim.accepted[index] as usize;
-        buffer.entries[buffer.payload_order[order] as usize]
+        buffer.sorted_payload(self.reclaim.accepted[index] as usize)
     }
 
     /// Select the longest prefix whose mapping pages can all be dirtied atomically. Publish
@@ -961,10 +959,10 @@ impl Volume {
         let volume_id = self.log.volume_id;
         self.release_iovecs.0.clear();
         for (offset, index) in range.clone().enumerate() {
-            let Entry::Payload { slot, lba, .. } = self.accepted_payload(buffer, index) else {
+            let Entry::Payload { lba, source_block } = self.accepted_payload(buffer, index) else {
                 unreachable!("accepted entries are payloads");
             };
-            let bytes = buffer.payload(slot);
+            let bytes = buffer.block(source_block);
             record.lba_ids[offset] = lba;
             record.checksums[offset] =
                 payload_checksum(volume_id, lba, start + offset as u32, bytes);
@@ -997,7 +995,6 @@ impl Volume {
     fn relocate_snapshot(
         &mut self,
         buffer: &ProposalBuffer,
-        slot: u32,
         page_id: u32,
         source_block: u32,
     ) -> io::Result<()> {
@@ -1023,7 +1020,7 @@ impl Volume {
             }
             None => {
                 let decoded = MappingPageRecord::decode(
-                    buffer.payload(slot),
+                    buffer.block(source_block),
                     &PageExpectation {
                         geometry: self.log.geometry,
                         volume_id: self.log.volume_id,

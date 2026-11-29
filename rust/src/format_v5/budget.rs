@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(CleanerShape::window_blocks(tiny_segments), 8);
         assert_eq!(
             CleanerShape::minimum_bytes(tiny_segments),
-            CleanerShape::scanner_bytes(tiny_segments) + 8 * (4096 + 16 + 4) + 8
+            CleanerShape::scanner_bytes(tiny_segments) + 8 * (4096 + 9 + 4) + 8
         );
     }
 }

@@ -220,7 +220,6 @@ impl Scanner {
                 None
             }
             RecordKind::MappingPage => Some(Entry::Snapshot {
-                slot,
                 page_id: read_u32(block, 32),
                 source_block: position,
             }),
@@ -274,7 +273,6 @@ impl Scanner {
             }
             report.payloads_live += 1;
             buffer.push(Entry::Payload {
-                slot,
                 lba,
                 source_block: physical,
             });

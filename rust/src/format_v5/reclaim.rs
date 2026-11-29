@@ -44,8 +44,8 @@ pub(crate) mod scanner;
 pub mod scheduler;
 pub(crate) mod select;
 
-/// Size of one `Entry`, fixed by the enum layout and checked by the budget tests.
-pub(crate) const ENTRY_BYTES: usize = size_of::<Entry>();
+/// Bytes of one proposal entry across the three entry arrays of a `ProposalBuffer`.
+pub(crate) const ENTRY_BYTES: usize = size_of::<EntryKind>() + 2 * size_of::<u32>();
 
 /// A current metadata record found in a victim. The writer re-emits it by marking the page
 /// dirty; publication then writes it on the User head and the old record dies.
@@ -56,26 +56,81 @@ pub(crate) enum MetadataKind {
     Table,
 }
 
-/// One record found in a scan window, referencing its block inside the window arena.
+/// One record found in a scan window. Its bytes are the window arena's block at `source_block`.
+/// `ProposalBuffer` stores entries field by field; this is the decoded value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Entry {
     /// A raw payload whose current mapping still named its source block when scanned.
-    Payload {
-        slot: u32,
-        lba: u32,
-        source_block: u32,
-    },
+    Payload { lba: u32, source_block: u32 },
     /// A mapping snapshot at `source_block`; the writer decides whether it is current.
-    Snapshot {
-        slot: u32,
-        page_id: u32,
-        source_block: u32,
-    },
+    Snapshot { page_id: u32, source_block: u32 },
     Metadata {
         kind: MetadataKind,
         id: u32,
         source_block: u32,
     },
+}
+
+/// The variant of a stored entry: the first of the three entry arrays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum EntryKind {
+    Payload,
+    Snapshot,
+    Direct,
+    Indirect,
+    Table,
+}
+
+impl Entry {
+    /// The entry's arrays: its kind, its ID (LBA, mapping page ID or metadata page ID) and its
+    /// source block.
+    const fn fields(self) -> (EntryKind, u32, u32) {
+        match self {
+            Self::Payload { lba, source_block } => (EntryKind::Payload, lba, source_block),
+            Self::Snapshot {
+                page_id,
+                source_block,
+            } => (EntryKind::Snapshot, page_id, source_block),
+            Self::Metadata {
+                kind,
+                id,
+                source_block,
+            } => {
+                let kind = match kind {
+                    MetadataKind::Direct => EntryKind::Direct,
+                    MetadataKind::Indirect => EntryKind::Indirect,
+                    MetadataKind::Table => EntryKind::Table,
+                };
+                (kind, id, source_block)
+            }
+        }
+    }
+
+    const fn from_fields(kind: EntryKind, id: u32, source_block: u32) -> Self {
+        let metadata = match kind {
+            EntryKind::Payload => {
+                return Self::Payload {
+                    lba: id,
+                    source_block,
+                };
+            }
+            EntryKind::Snapshot => {
+                return Self::Snapshot {
+                    page_id: id,
+                    source_block,
+                };
+            }
+            EntryKind::Direct => MetadataKind::Direct,
+            EntryKind::Indirect => MetadataKind::Indirect,
+            EntryKind::Table => MetadataKind::Table,
+        };
+        Self::Metadata {
+            kind: metadata,
+            id,
+            source_block,
+        }
+    }
 }
 
 /// A scan window over one victim. Its arena holds the raw blocks that were read; `entries`
@@ -87,7 +142,10 @@ pub(crate) struct ProposalBuffer {
     /// The first physical block held in `arena[0]`.
     pub(crate) window_start: u32,
     pub(crate) arena: Box<[AlignedBlock]>,
-    pub(crate) entries: Box<[Entry]>,
+    /// The entries, one array per field; `entry_count` of each are in use.
+    entry_kind: Box<[EntryKind]>,
+    entry_id: Box<[u32]>,
+    entry_source_block: Box<[u32]>,
     pub(crate) entry_count: usize,
     /// Payload entry indexes sorted by LBA, filled by the scanner.
     pub(crate) payload_order: Box<[u32]>,
@@ -113,14 +171,9 @@ impl ProposalBuffer {
             seal_lsn: 0,
             window_start: 0,
             arena: arena.into_boxed_slice(),
-            entries: super::segments::filled(
-                blocks,
-                Entry::Metadata {
-                    kind: MetadataKind::Table,
-                    id: 0,
-                    source_block: 0,
-                },
-            )?,
+            entry_kind: super::segments::filled(blocks, EntryKind::Table)?,
+            entry_id: super::segments::filled(blocks, 0)?,
+            entry_source_block: super::segments::filled(blocks, 0)?,
             entry_count: 0,
             payload_order: super::segments::filled(blocks, 0)?,
             payload_count: 0,
@@ -131,7 +184,9 @@ impl ProposalBuffer {
 
     pub(crate) fn allocated_bytes(&self) -> usize {
         std::mem::size_of_val(self.arena.as_ref())
-            + std::mem::size_of_val(self.entries.as_ref())
+            + std::mem::size_of_val(self.entry_kind.as_ref())
+            + std::mem::size_of_val(self.entry_id.as_ref())
+            + std::mem::size_of_val(self.entry_source_block.as_ref())
             + std::mem::size_of_val(self.payload_order.as_ref())
             + std::mem::size_of_val(self.live.as_ref())
     }
@@ -170,21 +225,34 @@ impl ProposalBuffer {
         self.last_window = false;
     }
 
-    pub(crate) fn entries(&self) -> &[Entry] {
-        &self.entries[..self.entry_count]
+    pub(crate) fn entry(&self, index: usize) -> Entry {
+        assert!(index < self.entry_count, "entry in use");
+        Entry::from_fields(
+            self.entry_kind[index],
+            self.entry_id[index],
+            self.entry_source_block[index],
+        )
     }
 
-    pub(crate) fn payload(&self, slot: u32) -> &[u8; BLOCK_SIZE] {
-        &self.arena[slot as usize].0
+    pub(crate) fn entries(&self) -> impl Iterator<Item = Entry> + '_ {
+        (0..self.entry_count).map(|index| self.entry(index))
+    }
+
+    /// The bytes of `block`, which this window read.
+    pub(crate) fn block(&self, block: u32) -> &[u8; BLOCK_SIZE] {
+        &self.arena[(block - self.window_start) as usize].0
     }
 
     fn push(&mut self, entry: Entry) {
         assert!(
-            self.entry_count < self.entries.len(),
+            self.entry_count < self.entry_kind.len(),
             "one entry per window block"
         );
-        self.entries[self.entry_count] = entry;
-        if let Entry::Payload { .. } = entry {
+        let (kind, id, source_block) = entry.fields();
+        self.entry_kind[self.entry_count] = kind;
+        self.entry_id[self.entry_count] = id;
+        self.entry_source_block[self.entry_count] = source_block;
+        if kind == EntryKind::Payload {
             self.payload_order[self.payload_count] = self.entry_count as u32;
             self.payload_count += 1;
         }
@@ -199,17 +267,19 @@ impl ProposalBuffer {
     pub(crate) fn sorted_payloads(&self) -> impl Iterator<Item = Entry> + '_ {
         self.payload_order[..self.payload_count]
             .iter()
-            .map(|&index| self.entries[index as usize])
+            .map(|&index| self.entry(index as usize))
+    }
+
+    /// The payload entry at position `order` of the LBA order.
+    pub(crate) fn sorted_payload(&self, order: usize) -> Entry {
+        self.entry(self.payload_order[order] as usize)
     }
 
     fn sort_payloads(&mut self) {
-        let entries = &self.entries;
-        self.payload_order[..self.payload_count].sort_unstable_by_key(|&index| {
-            match entries[index as usize] {
-                Entry::Payload { lba, .. } => lba,
-                _ => unreachable!("payload order names payload entries"),
-            }
-        });
+        // Payload entries hold their LBA in the ID array.
+        let lbas = &self.entry_id;
+        self.payload_order[..self.payload_count]
+            .sort_unstable_by_key(|&index| lbas[index as usize]);
     }
 }
 
@@ -298,6 +368,61 @@ impl ReclaimStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entries_round_trip_through_their_arrays_and_sort_payloads_by_lba() {
+        let shape = CleanerShape {
+            window_blocks: 8,
+            proposal_buffers: 1,
+        };
+        let mut buffer = ProposalBuffer::new(shape).unwrap();
+        assert_eq!(
+            buffer.allocated_bytes(),
+            8 * (BLOCK_SIZE + ENTRY_BYTES + 4) + 8
+        );
+        buffer.reset(1, 2, 100);
+        let entries = [
+            Entry::Payload {
+                lba: 9,
+                source_block: 100,
+            },
+            Entry::Snapshot {
+                page_id: 3,
+                source_block: 101,
+            },
+            Entry::Payload {
+                lba: 4,
+                source_block: 102,
+            },
+            Entry::Metadata {
+                kind: MetadataKind::Direct,
+                id: 5,
+                source_block: 103,
+            },
+            Entry::Metadata {
+                kind: MetadataKind::Indirect,
+                id: 6,
+                source_block: 104,
+            },
+            Entry::Metadata {
+                kind: MetadataKind::Table,
+                id: 7,
+                source_block: 105,
+            },
+        ];
+        for entry in entries {
+            buffer.push(entry);
+        }
+        buffer.sort_payloads();
+        assert!(buffer.entries().eq(entries));
+        assert_eq!(buffer.payload_count(), 2);
+        assert_eq!(
+            buffer.sorted_payloads().collect::<Vec<_>>(),
+            [entries[2], entries[0]]
+        );
+        buffer.arena[2].0[0] = 7;
+        assert_eq!(buffer.block(102)[0], 7);
+    }
 
     #[test]
     fn live_bits_cover_a_window_across_word_boundaries() {
