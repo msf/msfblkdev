@@ -796,6 +796,18 @@ class Profiler:
         run(self.bench, "perf-report", ["perf", "report", "-i", self.data, "--stdio", "--no-children",
                                         "-g", "none", "--no-inline", "--percent-limit", "0.5",
                                         "--sort", "dso,symbol"], check=False)
+        self.bench.facts["daemon_clock_mhz"] = effective_clock_mhz(self.data, self.bench.config.perf_frequency)
+
+
+def effective_clock_mhz(data: Path, frequency: int) -> int | None:
+    """The daemon's clock while on a CPU: in frequency mode perf sets each sample's cycle period so
+    that samples arrive `frequency` times per on-CPU second, so mean period x frequency is cycles
+    per second. A check that sysfs can't give: after a suspend, sysfs still showed the fixed limits
+    while the cores ran at 3 GHz (2026-11-29)."""
+    script = subprocess.run(["perf", "script", "-i", str(data), "-F", "period"], capture_output=True, text=True,
+                            timeout=COMMAND_SECONDS, check=False)
+    periods = [int(line) for line in script.stdout.split() if line.isdigit()]
+    return round(sum(periods) / len(periods) * frequency / 1e6) if periods else None
 
 
 # ---------------------------------------------------------------- checks

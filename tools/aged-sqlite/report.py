@@ -519,6 +519,12 @@ def environment(runs: list[dict]) -> str:
     return ""
 
 
+def clock(run: dict) -> str:
+    """The daemon's measured clock (run.py, from perf.data); runs before 2026-11-29 lack it."""
+    mhz = run["summary"] and run["summary"]["facts"].get("daemon_clock_mhz")
+    return f"{mhz:,} MHz" if mhz else ""
+
+
 def run_list(sources: list[Source], runs: list[dict]) -> str:
     parts = []
     for source in sources:
@@ -526,10 +532,11 @@ def run_list(sources: list[Source], runs: list[dict]) -> str:
         rows = "".join(
             f'<tr><td>{i}</td><td><a href="{html.escape(run["href"])}/summary.md">{run["name"]}</a></td>'
             f'<td class="{run["result"].replace(" ", "-")}">{run["result"]}</td><td>{run["stop"] or ""}</td>'
-            f'<td>{"" if run["shown"] else "replaced by a newer matrix"}</td></tr>'
+            f'<td>{clock(run)}</td><td>{"" if run["shown"] else "replaced by a newer matrix"}</td></tr>'
             for i, run in enumerate(own, 1))
         parts.append(f"<h3>{html.escape(source.label)}: {html.escape(source.matrix.name)}</h3><table>"
-                     f"<tr><th>#</th><th>Run</th><th>Result</th><th>Stop</th><th>Note</th></tr>{rows}</table>")
+                     f"<tr><th>#</th><th>Run</th><th>Result</th><th>Stop</th><th>Daemon clock</th><th>Note</th></tr>"
+                     f"{rows}</table>")
     return "<h2>Runs in execution order</h2>" + "".join(parts)
 
 
