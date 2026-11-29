@@ -6,11 +6,14 @@ checks its data; run.py owns the device, filesystem, windows and stop rule aroun
 | ycsb-sqlite  | YCSB operation    | filesystem |
 | ycsb-rocksdb | YCSB operation    | filesystem |
 | fio          | 4 KiB write       | block device only |
+| pgbench      | transaction       | filesystem |
 """
 
 from __future__ import annotations
 
 import json
+import math
+import os
 import re
 import shutil
 import time
@@ -251,8 +254,164 @@ class Fio(Client):
         return WindowResult(job["write"]["total_ios"], metrics.summarize_fio(job), cpu)
 
 
-CLIENTS = {"ycsb-sqlite": YcsbSqlite, "ycsb-rocksdb": YcsbRocksdb, "fio": Fio}
-WORKLOADS_BY_CLIENT = {"ycsb-sqlite": ("a", "b", "f"), "ycsb-rocksdb": ("a", "b", "f"), "fio": ("uniform", "zipf")}
+# ------------------------------------------------------------------ pgbench
+
+
+PG_IMAGE = "postgres:19"
+# The memory limit covers the server's processes and its page cache, so a database larger than it
+# reads from the device. shared_buffers is small for the same reason.
+PG_MEMORY = "1g"
+PG_SHARED_BUFFERS = "256MB"
+PGBENCH_CPUS = "4,5"  # the pgbench driver, away from the server's cores
+PGBENCH_CLIENTS = 8
+PGBENCH_THREADS = 2
+PG_SOCKET = "/var/run/postgresql"
+# On-disk bytes of one pgbench scale unit: 100,000 accounts rows (about 13 MiB) and their index.
+PGBENCH_SCALE_BYTES = 16 * metrics.MIB
+PG_READY_SECONDS = 120
+
+
+class Pgbench(Client):
+    """PostgreSQL in a container with pgbench's built-in TPC-B-like script.
+
+    The server runs from a read-only image. Its data directory (with the WAL), /tmp and the socket
+    directory are on the client filesystem, so every write the server makes reaches the device
+    under test. The container's memory limit includes its page cache. pgbench runs in a second
+    container on its own CPUs and connects through the socket.
+    """
+
+    name = "pgbench"
+    write_operation = "TRANSACTION"
+    default_fill = 0.45
+    min_device_bytes_per_unit = 512
+    calibration_units = 20_000
+
+    def executables(self) -> list[Path]:
+        return [Path(shutil.which("docker") or "docker")]
+
+    def container(self, bench) -> str:
+        return f"msfblk-pg-{bench.owned.name}"
+
+    def scale(self, bench) -> int:
+        fill = bench.config.client_fill or self.default_fill
+        return max(1, int(bench.logical_bytes * fill) // PGBENCH_SCALE_BYTES)
+
+    def directories(self, bench) -> dict[str, Path]:
+        return {"pgdata": bench.workdir / "pgdata", "run": bench.workdir / "run", "tmp": bench.workdir / "tmp"}
+
+    def docker_run(self, bench, cpus: str, entrypoint: str, *, detach: bool = False,
+                   memory: str | None = None, extra_mounts: list[str] | None = None) -> list:
+        """A container as the benchmark user, with the client filesystem's directories mounted."""
+        dirs = self.directories(bench)
+        argv = ["docker", "run", "--user", f"{os.getuid()}:{os.getgid()}", "--network", "none", "--read-only",
+                "--cpuset-cpus", cpus, "-v", "/etc/passwd:/etc/passwd:ro",
+                "-v", f"{dirs['pgdata']}:/pgdata", "-v", f"{dirs['run']}:{PG_SOCKET}", "-v", f"{dirs['tmp']}:/tmp",
+                "--entrypoint", entrypoint]
+        if memory:
+            argv += ["--memory", memory, "--memory-swap", memory]
+        for mount in extra_mounts or []:
+            argv += ["-v", mount]
+        argv += ["-d", "--name", self.container(bench)] if detach else ["--rm"]
+        return [*argv, PG_IMAGE]
+
+    def prepare(self, bench) -> None:
+        for directory in self.directories(bench).values():
+            directory.mkdir(mode=0o700)
+        image = bench.run("pg-image", ["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", PG_IMAGE],
+                          check=False)
+        if image.returncode != 0:
+            raise bench.failure(f"image {PG_IMAGE} is missing; run docker pull {PG_IMAGE} before the matrix")
+        bench.facts["pg_image"] = image.stdout.strip()
+        bench.run("initdb", [*self.docker_run(bench, bench.config.client_cpus or "0", "initdb"),
+                             "-D", "/pgdata", "-U", "postgres", "--auth=trust", "--data-checksums"])
+        self.start(bench)
+
+    def start(self, bench) -> None:
+        # fsync, synchronous_commit and full_page_writes are on by default; they are named so the
+        # command line shows the durability settings.
+        bench.run("pg-start", [*self.docker_run(bench, bench.config.client_cpus or "0", "postgres", detach=True,
+                                                memory=PG_MEMORY),
+                               "-D", "/pgdata", "-c", "listen_addresses=", "-c", f"shared_buffers={PG_SHARED_BUFFERS}",
+                               "-c", "fsync=on", "-c", "synchronous_commit=on", "-c", "full_page_writes=on",
+                               "-c", "max_connections=32"])
+        deadline = time.monotonic() + PG_READY_SECONDS
+        while time.monotonic() < deadline:  # bounded by the readiness deadline
+            ready = bench.run("pg-isready", ["docker", "exec", self.container(bench), "pg_isready", "-h", PG_SOCKET],
+                              check=False)
+            if ready.returncode == 0:
+                return
+            time.sleep(1)
+        raise bench.failure("PostgreSQL did not become ready; see pg-start.out and docker logs")
+
+    def stop(self, bench) -> None:
+        """Stops the server cleanly (a shutdown checkpoint), then checks every page checksum offline."""
+        name = self.container(bench)
+        stopped = bench.run("pg-stop", ["docker", "stop", "--time", "300", name], check=False)
+        bench.run("pg-logs", ["docker", "logs", name], check=False)
+        bench.run("pg-rm", ["docker", "rm", "--force", name], check=False)
+        if stopped.returncode != 0:
+            raise bench.failure(f"docker stop {name} exited with {stopped.returncode}")
+        checksums = bench.run("pg-checksums", [*self.docker_run(bench, bench.config.client_cpus or "0", "pg_checksums"),
+                                               "--check", "-D", "/pgdata"], check=False)
+        bench.gate("pg_checksums", checksums.returncode == 0, checksums.stdout[-300:])
+
+    def pgbench(self, bench, label: str, args: list[str]) -> str:
+        argv = [*self.docker_run(bench, PGBENCH_CPUS, "pgbench", extra_mounts=[f"{bench.config.evidence}:/out"]),
+                "-h", PG_SOCKET, "-U", "postgres", *args, "postgres"]
+        output, _ = bench.run_with_usage(label, argv)
+        return output
+
+    def server_cpu_seconds(self, bench) -> float:
+        """CPU time of the server container's cgroup: every PostgreSQL process, from cpu.stat."""
+        found = bench.run("pg-cgroup", ["docker", "inspect", "--format", "{{.Id}}", self.container(bench)])
+        stat = Path(f"/sys/fs/cgroup/system.slice/docker-{found.stdout.strip()}.scope/cpu.stat").read_text()
+        return int(re.search(r"^usage_usec (\d+)$", stat, re.MULTILINE).group(1)) / 1e6
+
+    def load(self, bench) -> dict:
+        scale = self.scale(bench)
+        bench.facts["records"] = scale * 100_000
+        started = time.monotonic()
+        self.pgbench(bench, "load", ["-i", "-s", str(scale), "-q"])
+        return {"scale": scale, "accounts": scale * 100_000, "seconds": round(time.monotonic() - started, 3)}
+
+    def window(self, bench, name: str, units: int, seed: int) -> WindowResult:
+        per_client = math.ceil(units / PGBENCH_CLIENTS)
+        cpu_before = self.server_cpu_seconds(bench)
+        self.pgbench(bench, name, ["-b", self.workload, "-M", "prepared", "-c", str(PGBENCH_CLIENTS),
+                                   "-j", str(PGBENCH_THREADS), "-t", str(per_client), f"--random-seed={seed}",
+                                   "-l", f"--log-prefix=/out/{name}-pgbench"])
+        cpu = self.server_cpu_seconds(bench) - cpu_before
+        logs = sorted(bench.config.evidence.glob(f"{name}-pgbench.*"))
+        try:
+            summary = metrics.summarize_pgbench_logs(logs, bench.config.evidence / f"{name}-series.csv")
+        except ValueError as error:
+            raise bench.failure(f"{name}: {error}") from error
+        if not bench.config.keep_latency_csv:
+            for log in logs:
+                log.unlink()
+        return WindowResult(per_client * PGBENCH_CLIENTS, summary, cpu)
+
+    def psql(self, bench, label: str, sql: str) -> str:
+        return bench.run(label, ["docker", "exec", self.container(bench), "psql", "-h", PG_SOCKET, "-U", "postgres",
+                                 "-At", "-v", "ON_ERROR_STOP=1", "-c", sql]).stdout
+
+    def verify(self, bench, label: str) -> None:
+        """pgbench's invariant: each transaction adds one delta to an account, its teller, its branch
+        and the history, so the four sums agree. Then pg_amcheck checks heap and B-tree pages."""
+        sums = self.psql(bench, f"pg-sums-{label}", "SELECT (SELECT sum(abalance) FROM pgbench_accounts), "
+                         "(SELECT sum(tbalance) FROM pgbench_tellers), (SELECT sum(bbalance) FROM pgbench_branches), "
+                         "(SELECT coalesce(sum(delta), 0) FROM pgbench_history), (SELECT count(*) FROM pgbench_accounts)")
+        values = sums.strip().split("|")
+        bench.gate(f"pgbench_balances_{label}", len(values) == 5 and len(set(values[:4])) == 1, sums)
+        bench.gate(f"record_count_{label}", values[-1:] == [str(bench.facts["records"])], sums)
+        check = bench.run(f"pg-amcheck-{label}", ["docker", "exec", self.container(bench), "pg_amcheck", "-h", PG_SOCKET,
+                                                  "-U", "postgres", "--install-missing", "postgres"], check=False)
+        bench.gate(f"pg_amcheck_{label}", check.returncode == 0, check.stdout[-300:])
+
+
+CLIENTS = {"ycsb-sqlite": YcsbSqlite, "ycsb-rocksdb": YcsbRocksdb, "fio": Fio, "pgbench": Pgbench}
+WORKLOADS_BY_CLIENT = {"ycsb-sqlite": ("a", "b", "f"), "ycsb-rocksdb": ("a", "b", "f"), "fio": ("uniform", "zipf"),
+                       "pgbench": ("tpcb-like",)}
 
 
 def make(name: str, workload: str) -> Client:

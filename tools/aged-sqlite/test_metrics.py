@@ -180,3 +180,30 @@ class ClientSummaryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PgbenchLogTest(unittest.TestCase):
+    def test_transactions_give_percentiles_span_and_series(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory, "window-01-pgbench.123")
+            # client, transaction, latency us, script, end epoch s, end epoch us
+            log.write_text("0 0 1000 0 100 500000\n1 0 3000 0 100 900000\n0 1 2000 0 101 200000\n")
+            summary = metrics.summarize_pgbench_logs([log], Path(directory, "series.csv"))
+            series = Path(directory, "series.csv").read_text().splitlines()
+        self.assertEqual(summary.per_operation["TRANSACTION"]["count"], 3)
+        self.assertEqual(summary.per_operation["TRANSACTION"]["p50"], 2000)
+        self.assertEqual(summary.per_operation["TRANSACTION"]["max"], 3000)
+        self.assertAlmostEqual(summary.seconds, 101.2 - 100.499)  # first start (100.5 s - 1 ms) to last end
+        self.assertEqual(series[1:], ["100,TRANSACTION,2,1000,3000,3000", "101,TRANSACTION,1,2000,2000,2000"])
+
+    def test_failed_transaction_fails_the_summary(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory, "w.1")
+            log.write_text("0 0 failed 0 100 500000\n")
+            with self.assertRaises(ValueError):
+                metrics.summarize_pgbench_logs([log], Path(directory, "s.csv"))
+

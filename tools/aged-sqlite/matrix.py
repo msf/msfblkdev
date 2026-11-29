@@ -42,6 +42,8 @@ BENCHMARKS = {
     "fio-uniform-90": ("fio", "uniform", "fio 4 KiB random writes, uniform, 90% fill", ["--client-fill", "0.90"]),
     "fio-uniform-95": ("fio", "uniform", "fio 4 KiB random writes, uniform, 95% fill", ["--client-fill", "0.95"]),
     "fio-zipf": ("fio", "zipf", "fio 4 KiB random writes, Zipf 1.2", []),
+    # The server gets the client cores and their SMT siblings; clients.py pins the pgbench driver.
+    "pgbench": ("pgbench", "tpcb-like", "pgbench TPC-B-like on PostgreSQL 19", ["--client-cpus", "0,1,12,13"]),
 }
 # Shorter names from before the client dimension existed.
 ALIASES = {"a": "sqlite-a", "f": "sqlite-f"}

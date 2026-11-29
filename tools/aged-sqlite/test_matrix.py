@@ -23,6 +23,14 @@ class BenchmarkTest(unittest.TestCase):
                 self.assertTrue(matrix.applies("raw-lv", benchmark))
 
 
+class PgbenchBenchmarkTest(unittest.TestCase):
+    def test_server_gets_the_client_cores_and_their_siblings(self):
+        argv = matrix.run_argv("raw-lv", "pgbench", Path("/e"), [])
+        # The benchmark's --client-cpus comes after the matrix default, so argparse keeps it.
+        self.assertEqual(argv[len(argv) - argv[::-1].index("--client-cpus")], "0,1,12,13")
+        self.assertFalse(matrix.applies("thin-raw", "pgbench"))
+
+
 class ProvenanceTest(unittest.TestCase):
     def test_records_hashes_and_the_given_commit(self):
         with tempfile.TemporaryDirectory() as directory:

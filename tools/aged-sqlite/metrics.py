@@ -219,6 +219,36 @@ def summarize_latency(csv_path: Path, series_path: Path) -> LatencySummary:
     return LatencySummary(seconds, summary)
 
 
+def summarize_pgbench_logs(paths: list[Path], series_path: Path) -> LatencySummary:
+    """Summarizes pgbench per-transaction logs (-l) and writes one row per second.
+
+    Each line is `client_id transaction_no latency_us script_no epoch_s epoch_us [lag]`, where the
+    epoch is the transaction's end. Failed or skipped transactions have no latency and fail the run.
+    """
+    latencies: list[int] = []
+    per_second: dict[tuple[int, str], list[int]] = {}
+    first_start, last_end = None, None
+    for path in paths:
+        with open(path) as source:
+            for line in source:
+                fields = line.split()
+                if not fields[2].isdigit():
+                    raise ValueError(f"{path.name}: transaction {fields[1]} of client {fields[0]} {fields[2]}")
+                latency = int(fields[2])
+                end = int(fields[4]) * 1_000_000 + int(fields[5])
+                start = end - latency
+                latencies.append(latency)
+                per_second.setdefault((start // 1_000_000, "TRANSACTION"), []).append(latency)
+                first_start = start if first_start is None else min(first_start, start)
+                last_end = end if last_end is None else max(last_end, end)
+    write_series(series_path, per_second)
+    latencies.sort()
+    summary = {"TRANSACTION": {"count": len(latencies), "max": latencies[-1],
+                               **{name: percentile(latencies, f) for name, f in PERCENTILES.items()}}} if latencies else {}
+    seconds = (last_end - first_start) / 1e6 if first_start is not None else 0.0
+    return LatencySummary(seconds, summary)
+
+
 FIO_PERCENTILES = {"p50": "50.000000", "p99": "99.000000", "p999": "99.900000", "p9999": "99.990000"}
 
 

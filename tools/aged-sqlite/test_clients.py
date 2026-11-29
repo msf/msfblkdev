@@ -40,5 +40,13 @@ class YcsbWorkloadTest(unittest.TestCase):
         self.assertTrue((clients.WORKLOADS / "b.properties").exists())
 
 
+class PgbenchTest(unittest.TestCase):
+    def test_scale_fills_the_requested_share_of_the_device(self):
+        bench = FakeBench(0, [])
+        bench.logical_bytes = 8 * GIB
+        bench.config.client_fill = None
+        self.assertEqual(clients.make("pgbench", "tpcb-like").scale(bench), 230)  # 45% of 8 GiB / 16 MiB
+
+
 if __name__ == "__main__":
     unittest.main()

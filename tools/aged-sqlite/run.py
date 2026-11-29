@@ -172,7 +172,7 @@ class Bench:
 def parse_args(argv: list[str]) -> Config:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--client", choices=sorted(clients.CLIENTS), default="ycsb-sqlite")
-    parser.add_argument("--workload", default="a", help="a, b or f for YCSB, uniform or zipf for fio")
+    parser.add_argument("--workload", default="a", help="a, b or f for YCSB, uniform or zipf for fio, tpcb-like for pgbench")
     parser.add_argument("--fs", dest="filesystem", choices=("ext4", "xfs"), default="ext4",
                         help="filesystem on our device for filesystem clients")
     parser.add_argument("--size-gib", type=int, choices=BENCH_SIZES_GIB, default=8,
