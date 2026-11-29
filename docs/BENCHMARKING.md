@@ -1399,6 +1399,37 @@ Each window starts a new client process. Between the operations of two windows, 
 and closes and the harness parses its latency output, so the daemon has some seconds without load.
 The report shows throughput over the operations and over each window's wall time.
 
+#### Version comparison set
+
+To compare daemon versions, run this set, not the full matrix. It takes about 1.6 hours per version:
+
+| Benchmark | Why it stays |
+|---|---|
+| `sqlite-a` | a small WAL and an fsync per commit |
+| `rocksdb-a` | LSM compaction, a second log on top of ours |
+| `pgbench` | random reads under memory pressure, WAL and checkpoints |
+| `fio-uniform-90`, `fio-uniform` | the cleaner with spare space, and at full fill |
+
+Every cell runs on `raw-lv` once, with at least 15 minutes of aging. The baseline is LVM thin on
+dm-integrity (`thin-integ-xfs`, `thin-integ-raw`). It keeps checksums across a crash, like our
+engine, and it doesn't depend on our version, so it runs again only when the harness or the host
+changes. The set leaves out, after the 2026-11-29 matrix:
+
+- Zipfian YCSB A: within 2% of uniform A on every stack and version;
+- YCSB B: the longest runs and the smallest differences between versions;
+- `xfs-lv`, `ext4-lv`: the same direction as `raw-lv` in every cell, and always slower;
+- plain LVM thin: an upper bound without checksums; the 2026-11-29 numbers stay as a reference;
+- `fio-uniform-95`: between the 90% and 100% points.
+
+```sh
+tools/aged-sqlite/compare.sh evidence/compare-v3.0 <msfblkd> <msfblkctl> "$(git describe --tags --long)"
+tools/aged-sqlite/compare.sh evidence/compare-baseline --baseline
+BENCHMARKS=pgbench tools/aged-sqlite/compare.sh evidence/compare-v2.8-pgbench <msfblkd> <msfblkctl> v2.8-0-g717ccf5
+```
+
+`compare.sh` copies the binaries into the output directory, refuses to start while a build or
+another benchmark runs, blocks suspend, and checks the measured clock before each run.
+
 #### pgbench on PostgreSQL
 
 **Implemented, not yet measured.** The `pgbench` benchmark runs PostgreSQL 19 (`postgres:19`) in a
