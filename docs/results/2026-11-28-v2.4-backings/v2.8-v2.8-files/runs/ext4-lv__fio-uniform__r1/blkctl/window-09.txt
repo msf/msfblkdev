@@ -1,0 +1,40 @@
+volume     21c1d0b5ebb90212   format 4   block 4 KiB
+backing    /mnt/bench/ext4/aged.img   regular file
+
+size
+  logical             2097152 blocks
+  mapped              2097152 blocks    100.0% of logical
+  provisioned         2283776 blocks
+  device              2283776 blocks
+  host allocated      2245538 blocks
+
+log        278 segments × 8192 blocks = 2277376 blocks
+  used                2234006 blocks    272 sealed or pending-free, 2 open
+  high-water mark     2260994 blocks    end of segment 275
+  live                2097152 blocks    93.9% of used
+  metadata               6250 blocks
+  dead                 130604 blocks    5.8% of used
+  free                  43370 blocks    4 segments + 10602 blocks in open segments
+  reserve               32768 blocks    4 segments, default serve options
+
+segments   sealed 272   pending-free 0   open 2   free 4
+  user head           segment 236
+  relocation head     segment 186
+  oldest seal LSN     114647449
+
+checkpoints
+  green               LSN 115970047   valid   selected
+  blue                LSN 115970046   valid
+  tail                user 2 records (LSN 115970051..115970058), relocation 299 records (LSN 115970048..115970348)
+
+live fraction of sealed and pending-free segments
+     0-10%                                            0
+    10-20%                                            0
+    20-30%  █                                         1
+    30-40%                                            0
+    40-50%                                            0
+    50-60%                                            0
+    60-70%                                            0
+    70-80%                                            0
+    80-90%  ███                                       15
+   90-100%  ████████████████████████████████████████  256

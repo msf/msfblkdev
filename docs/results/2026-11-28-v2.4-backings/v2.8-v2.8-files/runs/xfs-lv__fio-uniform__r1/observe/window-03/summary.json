@@ -1,0 +1,96 @@
+{
+  "seconds": 122.676,
+  "threads": [
+    {
+      "tid": 837014,
+      "comm": "msfblkd",
+      "on_cpu": 0.4132,
+      "runqueue": 0.0002,
+      "off_cpu": 0.5866,
+      "voluntary_switches_per_second": 3974.1,
+      "involuntary_switches_per_second": 9.0
+    },
+    {
+      "tid": 837642,
+      "comm": "iou-wrk-837014",
+      "on_cpu": 0.3579,
+      "runqueue": 0.0027,
+      "off_cpu": 0.6395,
+      "voluntary_switches_per_second": 2733.0,
+      "involuntary_switches_per_second": 28.6
+    },
+    {
+      "tid": 837005,
+      "comm": "msfblk-cleaner",
+      "on_cpu": 0.2927,
+      "runqueue": 0.0008,
+      "off_cpu": 0.7065,
+      "voluntary_switches_per_second": 1347.8,
+      "involuntary_switches_per_second": 11.7
+    },
+    {
+      "tid": 837082,
+      "comm": "iou-wrk-837005",
+      "on_cpu": 0.0771,
+      "runqueue": 0.0038,
+      "off_cpu": 0.9191,
+      "voluntary_switches_per_second": 446.9,
+      "involuntary_switches_per_second": 30.8
+    },
+    {
+      "tid": 837007,
+      "comm": "msfblkd",
+      "on_cpu": 0.0056,
+      "runqueue": 0.0034,
+      "off_cpu": 0.991,
+      "voluntary_switches_per_second": 943.7,
+      "involuntary_switches_per_second": 0.1
+    },
+    {
+      "tid": 837004,
+      "comm": "msfblkd",
+      "on_cpu": 0.0,
+      "runqueue": 0.0,
+      "off_cpu": 1.0,
+      "voluntary_switches_per_second": 0.0,
+      "involuntary_switches_per_second": 0.0
+    },
+    {
+      "tid": 837006,
+      "comm": "iou-wrk-837004",
+      "on_cpu": 0.0,
+      "runqueue": 0.0,
+      "off_cpu": 1.0,
+      "voluntary_switches_per_second": 0.2,
+      "involuntary_switches_per_second": 0.0
+    }
+  ],
+  "devices": {
+    "ublkb13": {
+      "writes_per_second": 18741.4,
+      "write_mib_per_second": 72.9,
+      "write_await_ms": 1.638,
+      "flushes_per_second": 72.9,
+      "flush_await_ms": 3.034,
+      "utilization": 0.9959,
+      "average_queue": 30.92
+    },
+    "dm-11": {
+      "writes_per_second": 6194.5,
+      "write_mib_per_second": 1196.9,
+      "write_await_ms": 0.029,
+      "flushes_per_second": 0.0,
+      "flush_await_ms": null,
+      "utilization": 0.3794,
+      "average_queue": 0.39
+    }
+  },
+  "pressure": {
+    "cpu_some": 0.0017,
+    "cpu_full": 0.0,
+    "io_some": 0.8539,
+    "io_full": 0.8376,
+    "memory_some": 0.0,
+    "memory_full": 0.0
+  }
+}

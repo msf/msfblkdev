@@ -3,11 +3,11 @@
 Open `report.html` for the tables, the charts, the time plots of every run and the exact commands.
 This file records how the runs were made and what they show.
 
-**Status: interim (2026-11-29 08:40 UTC).** The raw-LV runs of both versions are complete. The
-file-backing runs (`xfs-lv`, `ext4-lv`) are still in the queue. The report gets them when they
-finish.
+**Status (2026-11-29 12:00 UTC):** the raw-LV runs and the file-backing fio runs of both
+versions are complete. The file-backing database runs (`sqlite-a`, `rocksdb-a` on `xfs-lv` and
+`ext4-lv`) are still in the queue.
 
-## 2026-11-29: v2.4 against v2.8 on a raw LV
+## 2026-11-29: v2.4 against v2.8
 
 ### What ran
 
@@ -32,8 +32,12 @@ finish.
     depth 32 on the raw device, filled and overwritten at 90%, 95% and 100% of its size.
 - **Definitions:** throughput, latency, WA and daemon CPU per operation are as in
   [Definitions](#definitions) below.
-- **Order:** v2.8 ran from 00:29 to 03:34 UTC and v2.4 from 03:34 to 06:47 UTC. Each matrix ran
-  one run at a time in a shuffled order. The evidence is in `evidence/night-2026-11-29/` on fw13.
+- **Backings:** `raw-lv` for every benchmark; `xfs-lv` and `ext4-lv` for `fio-uniform`. The host
+  XFS under `xfs-lv` is now made with `rmapbt=0,reflink=0` (`9f5651f`). That leaves a backing file
+  of 8,946 MiB, against 8,819 MiB on 2026-11-28. `ext4-lv` is unchanged (8,921 MiB).
+- **Order:** on the raw LV, v2.8 ran from 00:29 to 03:34 UTC and v2.4 from 03:34 to 06:47 UTC.
+  On the file backings, both versions ran from 10:08 to 11:17 UTC. Each matrix ran one run at a
+  time in a shuffled order. The evidence is in `evidence/night-2026-11-29/` on fw13.
 
 ### Failed and excluded runs
 
@@ -58,7 +62,7 @@ finish.
 - v2.8 `rocksdb-a` ran before the harness recorded the wall time of each window. That one cell has
   no wall-time throughput.
 
-### Results: raw LV, one run each
+### Results: one run each
 
 The change in brackets is v2.8 against v2.4. Pressure steps and checkpoints per freed segment
 come from the daemon's totals for the whole run.
@@ -83,6 +87,10 @@ come from the daemon's totals for the whole run.
 |  | ours, raw LV (v2.8) | 44,567 (-9%) | 178 / 16,187 / 18,743 | 8.53 | 30.0 | 1.4 | 1.48 |
 | fio-uniform | ours, raw LV (v2.4) | 34,336 | 80 / 831 / 153,092 | 10.98 | 38.9 | 61.5 | 1.42 |
 |  | ours, raw LV (v2.8) | 32,552 (-5%) | 110 / 19,136 / 92,799 | 11.93 | 41.5 | 22.0 | 1.40 |
+|  | ours, file on XFS LV (v2.4) | 17,543 | 82 / 3,736 / 320,864 | 15.46 | 63.9 | 79.8 | 1.51 |
+|  | ours, file on XFS LV (v2.8) | 17,773 (+1%) | 83 / 43,778 / 195,035 | 16.27 | 65.2 | 46.5 | 1.38 |
+|  | ours, file on ext4 LV (v2.4) | 20,767 | 82 / 2,654 / 272,630 | 16.33 | 58.6 | 79.1 | 1.52 |
+|  | ours, file on ext4 LV (v2.8) | 20,969 (+1%) | 84 / 34,341 / 168,821 | 17.24 | 59.3 | 48.4 | 1.38 |
 
 ### What changed from v2.4 to v2.8
 
@@ -102,6 +110,17 @@ come from the daemon's totals for the whole run.
      2.64 metadata blocks against 2.28. We think the active cleaner picks victims with more live
      data. This is an inference; we have not checked the victims.
 4. **Checkpoints per freed segment fell on the databases,** from 0.9-1.7 to 0.3-1.2.
+5. **On the file backings, fio at 100% fill shows the same trade as on the raw LV.** Throughput is
+   1% higher on both. WA is 5-6% higher. Write p99 is 12-13 times higher (3.7 to 43.8 ms on XFS,
+   2.7 to 34.3 ms on ext4), and p99.9 is 38-39% lower.
+6. **`raw-lv` is still the fastest backing for fio:** 32,552 IOPS on v2.8, against 20,969 on
+   `ext4-lv` and 17,773 on `xfs-lv`.
+7. **XFS without `rmapbt` and `reflink` makes `xfs-lv` faster.** v2.4 on `xfs-lv` did 17,543 IOPS
+   with a WA of 15.5. On 2026-11-28 it did 12,559 IOPS with a WA of 19.8. The `ext4-lv` result of
+   v2.4 changed by 6% between the two dates (21,982 to 20,767), so most of the `xfs-lv` gain comes
+   from the XFS options. Two effects are likely: the backing file is 127 MiB larger, which gives the
+   cleaner more spare space, and XFS no longer updates the reverse-mapping btree. This is an
+   inference; we did not measure each effect alone.
 
 ## 2026-11-28: v2.4 on three backings (superseded)
 

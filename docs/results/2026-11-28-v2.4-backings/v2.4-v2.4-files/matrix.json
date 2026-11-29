@@ -1,0 +1,24 @@
+{
+  "variants": {
+    "xfs-lv": "ours: file on XFS LV",
+    "ext4-lv": "ours: file on ext4 LV"
+  },
+  "benchmarks": {
+    "fio-uniform": "fio 4 KiB random writes, uniform, 100% fill"
+  },
+  "repeats": 1,
+  "order_seed": 20261127,
+  "order": [
+    "ext4-lv__fio-uniform__r1",
+    "xfs-lv__fio-uniform__r1"
+  ],
+  "daemon": {
+    "path": "/home/miguel/play/msfblkdev/evidence/night-2026-11-29/bin/v2.4/block-storage-ublk",
+    "sha256": "fa5e0402b066a74a0cfbdead0788c031c7c0eff0bb114a89d06c8cf0d402cae2",
+    "commit": "v2.4-17-gc3ac866",
+    "msfblkctl": {
+      "path": "/home/miguel/play/msfblkdev/evidence/night-2026-11-29/bin/v2.4/blkctl",
+      "sha256": "ba68d096875b1cb397fb04a2983575b7ffc9d3814d52a8d083e8aed960de4949"
+    }
+  }
+}

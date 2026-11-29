@@ -1,0 +1,40 @@
+volume     67ddce9bf20fb709   format 4   block 4 KiB
+backing    /mnt/bench/xfs/aged.img   regular file
+
+size
+  logical             2097152 blocks
+  mapped              2097152 blocks    100.0% of logical
+  provisioned         2290176 blocks
+  device              2290176 blocks
+  host allocated      2250425 blocks
+
+log        279 segments × 8192 blocks = 2285568 blocks
+  used                2236622 blocks    272 sealed or pending-free, 2 open
+  high-water mark     2277378 blocks    end of segment 277
+  live                2097152 blocks    93.8% of used
+  metadata               6250 blocks
+  dead                 133220 blocks    6.0% of used
+  free                  48946 blocks    5 segments + 7986 blocks in open segments
+  reserve               32768 blocks    4 segments, default serve options
+
+segments   sealed 272   pending-free 0   open 2   free 5
+  user head           segment 227
+  relocation head     segment 111
+  oldest seal LSN     84186028
+
+checkpoints
+  green               LSN 85537924   valid   selected
+  blue                LSN 85537923   valid
+  tail                user 4 records (LSN 85537928..85537944), relocation 432 records (LSN 85537925..85538360)
+
+live fraction of sealed and pending-free segments
+     0-10%                                            0
+    10-20%                                            0
+    20-30%  █                                         1
+    30-40%                                            0
+    40-50%                                            0
+    50-60%                                            0
+    60-70%                                            0
+    70-80%                                            0
+    80-90%  ████                                      20
+   90-100%  ████████████████████████████████████████  251

@@ -11,7 +11,7 @@ depend on our version, so each baseline cell has one run.
 ### What ran
 
 - **Our daemon, versions, method and host:** as in the
-  [backing comparison](../2026-11-28-v2.4-backings/README.md#2026-11-29-v24-against-v28-on-a-raw-lv):
+  [backing comparison](../2026-11-28-v2.4-backings/README.md#2026-11-29-v24-against-v28):
   one run per cell with at least 15 minutes of aging, CPU clock fixed at 2.0 GHz, v2.4 as vA.
 - **Stacks:** each has exactly 9 GiB of raw space on one brd RAM disk (`tools/aged-sqlite/ram-lvm.sh`):
   - `raw-lv`: our daemon on a raw LV, 8 GiB logical. Client XFS on top for the databases.
