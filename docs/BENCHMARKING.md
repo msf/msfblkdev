@@ -1319,6 +1319,7 @@ benchmark's writes.
 | `rocksdb-a`, `rocksdb-a-zipf`, `rocksdb-b`, `rocksdb-f` | go-ycsb with RocksDB 9.11.2 (synced writes, no compression, 16 MiB block cache) | YCSB operation | 50% |
 | `fio-uniform`, `fio-zipf` | fio, the v2.0 aged-fio profile: fill every LBA, then 4 KiB random writes at queue depth 32 with an fsync every 256 writes | 4 KiB write | 100% |
 | `fio-uniform-80`, `-90`, `-95` | the same fio profile on the leading 80%, 90% or 95% of the LBAs (`--client-fill`) | 4 KiB write | 80-95% |
+| `pgbench` | pgbench simple-update (`-N`) on PostgreSQL 19 in a container; see [pgbench on PostgreSQL](#pgbench-on-postgresql) | transaction | 45% |
 
 YCSB B is 95% reads and 5% updates. The `-zipf` benchmarks request keys with a Zipfian
 distribution (`requestdistribution=zipfian`), so a small set of keys is hot. go-ycsb's Zipfian key
@@ -1336,6 +1337,8 @@ Each client checks its data after aging and again after a restart:
 - **SQLite:** `PRAGMA integrity_check` and the record count.
 - **RocksDB:** `ldb checkconsistency` and the key count.
 - **fio:** none of its own. Our device still gets `msfblkctl check` and the restart.
+- **pgbench:** the balance invariant (the account balances and the history deltas have the same
+  sum), the account count and `pg_amcheck`; `pg_checksums --check` after each clean stop.
 
 dm-thin has no checksums, and our engine checksums every block. The `thin-integ` baselines put
 dm-integrity under the thin pool, in journal mode with crc32c on 4 KiB sectors: like ours, its
@@ -1376,6 +1379,14 @@ The runner:
   (go-ycsb with SQLite or RocksDB inside, or fio) to CPUs 0 and 1. The harness, `msfblkctl` samples, `mkfs` and `sqlite3` run
   on CPUs 4 to 11 (Zen 5c, a separate L3 cache).
 - Keeps passing runs when you start it again on the same `--out` directory.
+- Runs `--pre-run CMD` before each run, if given, and skips the run when it fails. Use it for a
+  measured clock check, such as `~/bin/cpu-fixed verify 0 1 2 3 4 5 6 7 12 13 14 15`: sysfs is not
+  enough. After a suspend on 2026-11-29, sysfs still showed min = max = 2 GHz while the cores ran
+  at 3 GHz. Every run also records the daemon's clock from `perf.data` (`daemon_clock_mhz`), and
+  the report lists it per run.
+- Run a matrix under `systemd-inhibit --what=sleep:idle:handle-lid-switch`, so that the host can't
+  suspend during a run. No other build, test suite or benchmark may run on the host: a parallel
+  `cargo test` shares the measured cores, their SMT siblings or their L3 cache on any CPU set.
 - Waits between runs while `<out>/hold` exists. Create it to run short work, such as the unit
   tests, between two runs; remove it to continue.
 - Records the daemon's and `msfblkctl`'s sha256 and the commit they were built from in
@@ -1387,6 +1398,44 @@ One long run can replace several short repeats: `--repeats 1 --run-arg=--min-min
 Each window starts a new client process. Between the operations of two windows, the client starts
 and closes and the harness parses its latency output, so the daemon has some seconds without load.
 The report shows throughput over the operations and over each window's wall time.
+
+#### pgbench on PostgreSQL
+
+**Implemented, not yet measured.** The `pgbench` benchmark runs PostgreSQL 19 (`postgres:19`) in a
+container on the filesystem under test, which is XFS as for SQLite and RocksDB. Run
+`docker pull postgres:19` first; every run records the image digest.
+
+- **Storage:** the data directory with the WAL, `/tmp` and the socket directory are on the client
+  filesystem. The image's root filesystem is read-only, so every write of the server reaches the
+  device under test.
+- **CPUs:** PostgreSQL on all Zen 5 cores and their SMT siblings (0-3, 12-15), our daemon on Zen 5c
+  CPUs 4-5, the pgbench driver on 6-7 and the harness on 8-11.
+- **Memory:** a 1 GiB container limit with no swap, which includes the server's page cache, and
+  `shared_buffers=256MB`. The database is about 3.6 GB (scale 230, 45% of the device), so most
+  account reads reach the device.
+- **Durability:** `fsync`, `synchronous_commit`, `full_page_writes` and data checksums on;
+  `max_wal_size=2GB`. PostgreSQL pages are 8 KiB, and nothing guarantees an atomic 8 KiB write on
+  our device, so full-page writes stay on.
+- **Load:** `pgbench -N -M prepared -c 8 -j 2`. Each transaction updates a random account, reads it
+  back, inserts a history row and commits. Each window runs `pgbench -n`: without it, pgbench
+  truncates the history table before every run.
+- **Records:** every transaction's latency from pgbench's log; `pg_stat_checkpointer` and
+  `pg_stat_wal` after each window; the server's log per session.
+
+```sh
+N=evidence/pgbench-$(date +%s)
+systemd-inhibit --what=sleep:idle:handle-lid-switch --why="aged matrix" \
+  python3 -B tools/aged-sqlite/matrix.py --out "$N" --benchmarks pgbench \
+    --variants raw-lv thin-xfs thin-integ-xfs --repeats 1 \
+    --daemon <copied msfblkd> --msfblkctl <copied msfblkctl> --daemon-commit <git describe> \
+    --pre-run "$HOME/bin/cpu-fixed verify 0 1 2 3 4 5 6 7 12 13 14 15" \
+    --run-arg=--perf --run-arg=--min-minutes=15 --run-arg=--max-multiple=40
+```
+
+A smoke test at 10% fill passed every gate on v2.8 (13,980 transactions/s). Two earlier attempts
+at full scale are not results. The first ran TPC-B-like with the server on 4 logical CPUs, and its
+baselines ran after a suspend had unfixed the clock. The second was stopped when a `cargo test`
+of another session started on the host.
 
 `report.html` has one section per benchmark: a table with a row per stack and a column per
 measure, and a bar chart per measure with a bar per stack. Each section ends with the exact commands
