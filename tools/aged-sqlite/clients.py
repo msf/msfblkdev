@@ -377,7 +377,9 @@ class Pgbench(Client):
     def window(self, bench, name: str, units: int, seed: int) -> WindowResult:
         per_client = math.ceil(units / PGBENCH_CLIENTS)
         cpu_before = self.server_cpu_seconds(bench)
-        self.pgbench(bench, name, ["-b", self.workload, "-M", "prepared", "-c", str(PGBENCH_CLIENTS),
+        # -n: without it, every pgbench run first truncates pgbench_history and vacuums, which would
+        # drop the earlier windows' history rows (breaking the balance check) and add a vacuum.
+        self.pgbench(bench, name, ["-n", "-b", self.workload, "-M", "prepared", "-c", str(PGBENCH_CLIENTS),
                                    "-j", str(PGBENCH_THREADS), "-t", str(per_client), f"--random-seed={seed}",
                                    "-l", f"--log-prefix=/out/{name}-pgbench"])
         cpu = self.server_cpu_seconds(bench) - cpu_before
