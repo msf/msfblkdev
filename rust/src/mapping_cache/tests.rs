@@ -271,7 +271,7 @@ fn deterministic_churn_matches_reference_mapping_without_allocation_growth() {
     let mut cache = cache(97, 7);
     let mut disk = vec![MappingEntries::zeroed(); 97];
     let mut expected = disk.clone();
-    let slot_pointer = cache.slots.as_ptr();
+    let slot_pointer = cache.entries.as_ptr();
     let initial = cache.snapshot().sizing;
     let mut seed = 0x6a09_e667_f3bc_c909_u64;
     for step in 0..20_000_u32 {
@@ -303,13 +303,19 @@ fn deterministic_churn_matches_reference_mapping_without_allocation_growth() {
             expected[page_id as usize].physical_addr[entry] = step + 1;
             expected[page_id as usize].payload_checksum[entry] = PayloadChecksum(step);
         }
-        assert_eq!(cache.slots.as_ptr(), slot_pointer);
+        assert_eq!(cache.entries.as_ptr(), slot_pointer);
         assert_eq!(cache.lookup.allocation_size(), initial.lookup_bytes);
-        assert_eq!(cache.clock.allocated_bytes(), initial.policy_bytes);
+        assert_eq!(
+            cache.clock.allocated_bytes()
+                + cache.dirty.allocated_bytes()
+                + cache.prefetched.allocated_bytes(),
+            initial.policy_bytes
+        );
         assert_eq!(cache.lookup.len(), cache.resident);
-        for (slot, value) in cache.slots.iter().take(cache.resident).enumerate() {
-            assert_eq!(cache.lookup.get(&value.page_id), Some(&(slot as u32)));
+        for (slot, page_id) in cache.page_ids.iter().take(cache.resident).enumerate() {
+            assert_eq!(cache.lookup.get(page_id), Some(&(slot as u32)));
         }
+        assert_eq!(cache.dirty.ones(cache.resident).count(), cache.dirty_slots);
     }
     publish(&mut cache, &mut disk);
     assert_eq!(disk, expected);
@@ -441,4 +447,24 @@ fn dirty_count_follows_flag_changes_without_double_counting() {
     assert_eq!(cache.snapshot().dirty_slots, 1);
     cache.reset();
     assert_eq!(cache.dirty_count(), 0);
+}
+
+#[test]
+fn slot_flags_list_set_slots_across_words_below_the_limit() {
+    let mut flags = SlotFlags::new(200).unwrap();
+    assert_eq!(flags.allocated_bytes(), SlotFlags::bytes(200));
+    assert_eq!(SlotFlags::bytes(200), 4 * 8);
+    for slot in [0, 1, 63, 64, 127, 128, 150, 199] {
+        flags.set(slot, true);
+    }
+    flags.set(1, false);
+    assert!(flags.get(0) && !flags.get(1) && flags.get(199));
+    assert_eq!(
+        flags.ones(200).collect::<Vec<_>>(),
+        [0, 63, 64, 127, 128, 150, 199]
+    );
+    assert_eq!(flags.ones(128).collect::<Vec<_>>(), [0, 63, 64, 127]);
+    assert_eq!(flags.ones(0).count(), 0);
+    flags.clear_all();
+    assert_eq!(flags.ones(200).count(), 0);
 }

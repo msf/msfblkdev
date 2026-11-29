@@ -1,8 +1,11 @@
-use super::{CacheError, ENTRIES_PER_PAGE, Slot};
+use super::{CacheError, ENTRIES_PER_PAGE, MappingEntries, SlotFlags};
 use hashbrown::HashMap;
 use std::hash::RandomState;
 
 pub(super) type Lookup = HashMap<u32, u32, RandomState>;
+
+/// Bytes of one slot's entries and page ID. Its flags are bits, counted with the policy bits.
+const SLOT_BYTES: usize = size_of::<MappingEntries>() + size_of::<u32>();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sizing {
@@ -30,7 +33,7 @@ impl Sizing {
             .map_err(|_| CacheError::SizeOverflow)?;
         // ADR-07 starts at 0.01% of logical bytes, rounded down.
         let requested_bytes = budget.unwrap_or(logical_bytes / 10_000);
-        let upper = (requested_bytes / size_of::<Slot>() as u64)
+        let upper = (requested_bytes / SLOT_BYTES as u64)
             .max(1)
             .min(u64::from(page_count));
         let mut low = 1;
@@ -55,12 +58,10 @@ impl Sizing {
             return Err(CacheError::InvalidCapacity);
         }
         let slot_bytes = capacity
-            .checked_mul(size_of::<Slot>())
+            .checked_mul(SLOT_BYTES)
             .ok_or(CacheError::SizeOverflow)?;
-        let policy_bytes = capacity
-            .div_ceil(u64::BITS as usize)
-            .checked_mul(size_of::<u64>())
-            .ok_or(CacheError::SizeOverflow)?;
+        // CLOCK reference bits, then the dirty and prefetched flags.
+        let policy_bytes = 3 * SlotFlags::bytes(capacity);
         // Query the pinned implementation, including buckets, control bytes and padding.
         let lookup_bytes = new_lookup(capacity)?.allocation_size();
         let sort_bytes = capacity
