@@ -390,5 +390,8 @@ replay treats such a record.
 - Should replay verify payload checksums? It would read every replayed payload, which is 64 MiB to
   1 GiB per recovery, and it needs a rule for a record that fails.
 - Should the 32-bit checksums switch to CRC32C? The layouts don't depend on the function.
-- `tools/adr05-fault-lab/checker/check.py` decodes format 4 independently of the engine. We replace
-  it with `msfblkctl check` if that covers the same checks. If not, we port it to format 5.
+- `tools/adr05-fault-lab/checker/check.py` decodes the format independently of the engine. It is
+  ported to format 5, because `msfblkctl check` doesn't cover all its checks: it doesn't check
+  that a newer root keeps every segment the older root needs, doesn't walk the older root, and
+  doesn't build the mapping after replay. Replacing `check.py` needs those checks in
+  `msfblkctl check` first.
