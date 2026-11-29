@@ -1428,6 +1428,18 @@ These come from plumbing probes on 2026-11-27, not from a benchmark run:
 
 Newest first. Each entry names its format, commits and evidence.
 
+### v2.4 against v2.8 on a RAM disk (2026-11-29)
+
+**Current, format 4.** v2.4 (`c3ac866`, the v2.4 engine) against v2.8 (`717ccf5`) on the aged
+matrix: one run per cell with at least 15 minutes of aging, CPU clock fixed at 2.0 GHz, every stack
+on 9 GiB of a brd RAM disk. 56 runs passed. v2.8 is 4-34% faster on every SQLite and RocksDB
+workload, with 15-36% less daemon CPU per operation. On fio it is 10% faster at 90% fill, but 5-9%
+slower at 95-100% fill, with a 12-23 times higher write p99 and a 1.6-6 times lower p99.9: it
+throttles writes while the active cleaner runs. Against LVM thin with XFS, v2.8 is 11-25% slower on
+the databases; against thin on dm-integrity it is within 8%. Reports, READMEs and per-run data:
+[backings](results/2026-11-28-v2.4-backings/README.md) and
+[LVM thin](results/2026-11-28-v2.5-vs-thin/README.md).
+
 ### v2.0 aged-fio qualification
 
 **Current, format 4.** One-time release measurements for v2.0 (`031d778`). On separate, fully

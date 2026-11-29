@@ -4,7 +4,7 @@ A Linux-only log-structured block device experiment. Rust is authoritative and i
 
 ## Current status
 
-The latest stable release is [**v2.0**](https://github.com/msf/msfblkdev/releases/tag/v2.0) (`031d778`). It uses on-disk format 4 and reclaims overwritten blocks. It cannot open format-3 images from v1.2.3, and there is no in-place migration. `main` also has two engine fixes from ADR-05 that are not in a release yet.
+The latest stable release is [**v2.0**](https://github.com/msf/msfblkdev/releases/tag/v2.0) (`031d778`). It uses on-disk format 4 and reclaims overwritten blocks. It cannot open format-3 images from v1.2.3, and there is no in-place migration. `main` is at v2.8 and is not released yet. Since v2.0 it adds `BLKDISCARD` for block-device backing, the ADR-05 engine fixes, and faster cleaning with write throttling.
 
 The table shows how much of each ADR is in the code. The percentages are estimates. They compare each ADR's done deliverables with its open ones. Dropped items and items that a later ADR replaced are not counted. **Open** means planned work. **Dropped** means we accept that the item will not be done. **Deferred** means planned for later and not counted. Some ADR files still describe dropped items as planned; this table takes precedence.
 
@@ -33,7 +33,7 @@ The evidence for these results:
 - The [v2.0 qualification](docs/V2.0-QUALIFICATION.md) covers engine and process-crash tests, live ublk/fio, ext4, XFS, and 87 SQLite clean-restart cases on each filesystem. It does not cover aged SQLite A/F or power loss.
 - [SQLite/ext4](docs/SQLITE-EXT4.md) and [SQLite/XFS](docs/SQLITE-XFS.md) record the suites and baselines. Each matrix runs DELETE/EXTRA, WAL/FULL and WAL/NORMAL.
 - [Benchmarking](docs/BENCHMARKING.md) records every performance result: the [v2.0-rc engine comparison](docs/BENCHMARKING.md#adr-08-engine-comparison-v20-rc) measured before the release, and the format-3 [v1.2 to v1.2.3 experiments](docs/BENCHMARKING.md#results-history).
-- The aged-workload matrices on a RAM disk, each with a report and its per-run data: [v2.4 backings](docs/results/2026-11-28-v2.4-backings/README.md) (raw LV against files on XFS and ext4) and [v2.5 against LVM thin](docs/results/2026-11-28-v2.5-vs-thin/README.md) (with and without dm-integrity; provisional).
+- The aged-workload matrices on a RAM disk, each with a report and its per-run data: [v2.4 against v2.8 on each backing](docs/results/2026-11-28-v2.4-backings/README.md) (raw LV against files on XFS and ext4) and [v2.4 against v2.8 with LVM thin](docs/results/2026-11-28-v2.5-vs-thin/README.md) (with and without dm-integrity).
 - The [ADR-05 campaign README](docs/adr05/README.md) lists the fault results, the two engine fixes and the open gates. The [fault results explorer](docs/adr05-report.html) links each case to its trace. The campaign was qualified on native arm64.
 - The [blockcheck plan](docs/BLOCKCHECK-PLAN.md) specifies the device-level checks that are still open.
 
@@ -91,22 +91,19 @@ msfblkd format /dev/vg0/blockvol --size-mib 102400 --block-device
 
 The backing holds two checkpoint descriptors, then whole segments. New writes append on the user head. Relocated copies append on the relocation head. Both heads share one global LSN sequence.
 
-Space reclamation works in this way:
+Background cleaning (compaction) copies the live blocks out of mostly dead segments, so that
+the log can use those segments again. It has two modes:
 
-- A cleaner thread reads sealed segments through fixed 339-block windows.
-- The cleaner returns proposals through bounded channels.
-- The writer validates each proposal against the current mapping and the victim's seal LSN.
-- The writer copies the live payloads and dirties the current metadata.
-- The writer frees a victim only after two checkpoint publications.
-- Free segments are hole-punched on a regular file and discarded with `BLKDISCARD` on a block device.
+- **Idle** cleaning runs in the gaps between requests and takes old, mostly dead segments.
+- **Active** cleaning runs concurrently with user writes when the log runs low on free segments.
+  It stops when enough segments are free again.
 
-Idle maintenance runs 2 ms after the last request, or at least every 100 ms. When free segments
-fall below 5% of the log (at most 2 GiB), the active cleaner runs maintenance between requests. It
-stops when free segments reach 6% (at most 3 GiB). It also pauses when a window of eight victims
-frees no more blocks than it appends, or when no victim can start. Its copies are paced to the
-writes: each user block earns the copies that keep free space level, more as free space nears the
-victim floor. Space pressure reclaims inline, inside the write. `Volume::maintain`, `maintain_for` and `wait_for_cleaner` drive
-maintenance from a request loop. `reclaim_stats`, `log_writes`, `heap_budget` and `space_usage`
+When free segments run short, user writes are throttled: they slow down until cleaning catches
+up. Freed segments are hole-punched on a regular file and discarded with `BLKDISCARD` on a block
+device. [ADR-08](ADR-08-SEGMENTED-LOG-AND-SPACE-RECLAMATION.md) and the module documentation of
+`format_v4::reclaim` describe the cleaner.
+
+`Volume::maintain`, `maintain_for` and `wait_for_cleaner` drive maintenance from a request loop. `reclaim_stats`, `log_writes`, `heap_budget` and `space_usage`
 report it.
 
 The engine and the daemon read time and sleep only through the `Clock` trait. `MonotonicClock`
@@ -204,12 +201,7 @@ Volume::space_usage, reclaim_stats, log_writes, heap_budget, mapping_stats
 Scheduler
 ```
 
-The ublk daemon adds these `serve` flags:
-
-- heap: `--heap-ppm`, `--heap-bytes`, `--cleaner-bytes`;
-- growth capacity: `--growth-capacity-bytes`;
-- backing discard: `--backing-discard off|punch`;
-- scheduling: `--idle-wait-us`, `--max-maintenance-interval-ms`.
+`msfblkd --help` lists the `serve` flags.
 
 The daemon advertises discard and write-zeroes. On `SIGUSR1` it claims an operator-grown backing
 file.
