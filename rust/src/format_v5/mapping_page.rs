@@ -141,7 +141,7 @@ impl MappingPageRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format_v4::NO_PREVIOUS_BOUNDARY;
+    use crate::format_v5::NO_PREVIOUS_BOUNDARY;
 
     fn fixture() -> (MappingPageRecord, PageExpectation) {
         let geometry = Geometry::new(673, 2 + 4 * 256, 256).unwrap();
@@ -222,7 +222,7 @@ mod tests {
         ] {
             let mut bytes = original;
             bytes[offset] = value;
-            crate::format_v4::test_support::reseal_metadata(&mut bytes, offset);
+            crate::format_v5::test_support::reseal_metadata(&mut bytes, offset);
             assert!(
                 MappingPageRecord::decode(&bytes, &expected).is_err(),
                 "offset={offset} value={value}"

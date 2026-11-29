@@ -85,7 +85,7 @@ impl DataRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format_v4::NO_PREVIOUS_BOUNDARY;
+    use crate::format_v5::NO_PREVIOUS_BOUNDARY;
 
     fn geometry() -> Geometry {
         Geometry::new(512, 2 + 4 * 1024, 1024).unwrap()

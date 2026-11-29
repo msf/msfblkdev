@@ -1,7 +1,7 @@
 use super::*;
 use crate::MAXIMUM_PAYLOAD_BLOCKS;
 use crate::accounted_io::{WriteKind, WriteRequests};
-use crate::format_v4::{
+use crate::format_v5::{
     NO_PREVIOUS_BOUNDARY, RecordHeader, RecordKind,
     data_record::DataRecord,
     heads::plan_append,

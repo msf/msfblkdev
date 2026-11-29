@@ -11,7 +11,7 @@ use xxhash_rust::xxh3::Xxh3;
 mod accounted_io;
 mod backing;
 pub mod clock;
-mod format_v4;
+mod format_v5;
 mod mapping_cache;
 mod wakeup;
 
@@ -21,25 +21,25 @@ pub mod logging;
 use accounted_io::{BackingIo, submit_exact};
 pub use backing::BackingKind;
 pub use clock::{Clock, ManualClock, MonotonicClock};
-pub use format_v4::HeadId;
-pub use format_v4::budget::{
+pub use format_v5::HeadId;
+pub use format_v5::budget::{
     DEFAULT_HEAP_PROPORTION_PPM, HeapBudget, HeapBudgetOptions, MINIMUM_HEAP_BYTES,
 };
-pub use format_v4::check::{CheckReport, Finding, Severity, check};
-pub use format_v4::descriptor::CheckpointSlot;
-pub use format_v4::format_plan::{DEFAULT_FORMAT_WRITE_BUFFER_BYTES, FormatPlan, plan_format};
-pub use format_v4::log::LogWrites;
-pub use format_v4::metrics::{MappingIo, MappingStats, SpaceUsage};
-pub use format_v4::readonly::{
+pub use format_v5::check::{CheckReport, Finding, Severity, check};
+pub use format_v5::descriptor::CheckpointSlot;
+pub use format_v5::format_plan::{DEFAULT_FORMAT_WRITE_BUFFER_BYTES, FormatPlan, plan_format};
+pub use format_v5::log::LogWrites;
+pub use format_v5::metrics::{MappingIo, MappingStats, SpaceUsage};
+pub use format_v5::readonly::{
     BackingInfo, LogTotals, RootStatus, SegmentView, TailSummary, VolumeView, open_readonly,
 };
-pub use format_v4::reclaim::ReclaimStats;
-pub use format_v4::reclaim::scheduler::{DEFAULT_IDLE_WAIT, DEFAULT_MAXIMUM_INTERVAL, Scheduler};
-pub use format_v4::reclaim::select::SelectionMode;
-pub use format_v4::segment_table::SegmentState;
-pub use format_v4::storage::FormatOptions;
-pub use format_v4::volume::Volume;
-pub use format_v4::volume::reclaim::{BackingDiscard, MaintenanceStep};
+pub use format_v5::reclaim::ReclaimStats;
+pub use format_v5::reclaim::scheduler::{DEFAULT_IDLE_WAIT, DEFAULT_MAXIMUM_INTERVAL, Scheduler};
+pub use format_v5::reclaim::select::SelectionMode;
+pub use format_v5::segment_table::SegmentState;
+pub use format_v5::storage::FormatOptions;
+pub use format_v5::volume::Volume;
+pub use format_v5::volume::reclaim::{BackingDiscard, MaintenanceStep};
 pub use mapping_cache::sizing::Sizing as CacheSizing;
 pub use mapping_cache::{Counters as CacheCounters, Lookups, Snapshot as CacheSnapshot};
 
@@ -663,7 +663,7 @@ pub fn open_live_with_options(
     backing_path: impl AsRef<Path>,
     options: VolumeOpenOptions,
 ) -> io::Result<Volume> {
-    format_v4::volume::open(backing_path.as_ref(), options, None)
+    format_v5::volume::open(backing_path.as_ref(), options, None)
 }
 
 /// Opens a formatted volume to serve requests and accounts its engine-submitted backing I/O.
@@ -676,12 +676,12 @@ pub fn open_live_with_accounting(
     options: VolumeOpenOptions,
     accounting: io_accounting::Writer,
 ) -> io::Result<Volume> {
-    format_v4::volume::open(backing_path.as_ref(), options, Some(accounting))
+    format_v5::volume::open(backing_path.as_ref(), options, Some(accounting))
 }
 
 /// Formats an existing backing using its actual length, targeting 100% logical fill.
 pub fn format(backing_path: impl AsRef<Path>, volume_bytes: u64) -> io::Result<()> {
-    format_v4::storage::format(
+    format_v5::storage::format(
         backing_path.as_ref(),
         volume_bytes,
         FormatOptions::default(),
@@ -695,7 +695,7 @@ pub fn format_with_options(
     volume_bytes: u64,
     options: FormatOptions,
 ) -> io::Result<()> {
-    format_v4::storage::format(backing_path.as_ref(), volume_bytes, options, None)
+    format_v5::storage::format(backing_path.as_ref(), volume_bytes, options, None)
 }
 
 /// Formats a volume and accounts its engine-submitted backing I/O.
@@ -721,7 +721,7 @@ pub fn format_with_options_and_accounting(
     options: FormatOptions,
     accounting: io_accounting::Writer,
 ) -> io::Result<()> {
-    format_v4::storage::format(
+    format_v5::storage::format(
         backing_path.as_ref(),
         volume_bytes,
         options,

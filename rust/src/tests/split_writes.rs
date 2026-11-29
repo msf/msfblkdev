@@ -4,7 +4,7 @@
 use super::*;
 use crate::accounted_io::WriteLimits;
 use crate::accounted_io::fault_plan::{Action, FaultPlan};
-use crate::format_v4::segment_table::SegmentState;
+use crate::format_v5::segment_table::SegmentState;
 use crate::io_accounting::{Reader, Writer};
 use crate::{MaintenanceStep, SelectionMode};
 use ::io_uring::opcode;
@@ -295,7 +295,7 @@ fn a_record_that_lost_a_payload_request_recovers_as_a_torn_single_write() -> io:
 #[test]
 fn checkpoint_batches_are_written_as_in_limit_requests_and_the_same_bytes() -> io::Result<()> {
     // Two full snapshot batches and one more page.
-    let pages = 2 * crate::format_v4::storage::METADATA_BATCH_BLOCKS as u32 + 1;
+    let pages = 2 * crate::format_v5::storage::METADATA_BATCH_BLOCKS as u32 + 1;
     let options = VolumeOpenOptions {
         write_buffer_bytes: u64::from(pages) * BLOCK_SIZE as u64,
         cache_budget_bytes: Some(

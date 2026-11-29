@@ -1,5 +1,5 @@
 use super::*;
-use crate::format_v4::checkpoint_load;
+use crate::format_v5::checkpoint_load;
 use crate::io_accounting::{Reader, Snapshot, Writer};
 use crate::mapping_cache::{Access, Acquisition};
 use std::os::unix::fs::FileExt;
@@ -156,7 +156,7 @@ fn public_accounting_apis_count_format_open_write_checkpoint_and_close() -> io::
 fn format_accounts_table_page_descriptors_and_barriers() -> io::Result<()> {
     let backing = create_backing(1)?;
     let (accounting, reader) = AccountingFixture::new(1024 * 1024)?;
-    crate::format_v4::storage::format(
+    crate::format_v5::storage::format(
         &backing.0,
         4096,
         FormatOptions {

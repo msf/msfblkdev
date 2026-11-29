@@ -3,7 +3,7 @@
 use super::*;
 use crate::MAXIMUM_PAYLOAD_BLOCKS;
 use crate::accounted_io::{WriteKind, WriteRequests};
-use crate::format_v4::{
+use crate::format_v5::{
     RecordHeader, RecordKind,
     data_record::DataRecord,
     mapping_page::{MappingPageRecord, PageExpectation},
@@ -136,7 +136,7 @@ impl Reclaim {
             pool,
             queue,
             scan: ScanState::None,
-            accepted: crate::format_v4::segments::filled(shape.window_blocks as usize, 0)?,
+            accepted: crate::format_v5::segments::filled(shape.window_blocks as usize, 0)?,
             stats: ReclaimStats::default(),
             discard,
             discard_disabled: false,
@@ -687,7 +687,7 @@ impl Volume {
                 self.reclaim.stats.payloads_proposed += report.payloads_live;
                 self.reclaim.stats.payloads_corrupt += report.payloads_corrupt;
                 let sealed = self.log.segments.state(buffer.victim)
-                    == crate::format_v4::segment_table::SegmentState::Sealed;
+                    == crate::format_v5::segment_table::SegmentState::Sealed;
                 if sealed {
                     self.reclaim.queue.push_back(buffer);
                 } else {
@@ -784,7 +784,7 @@ impl Volume {
     fn apply_chunk(&mut self, buffer: &ProposalBuffer, chunk: usize) -> io::Result<bool> {
         let victim = buffer.victim;
         let segments = &self.log.segments;
-        if segments.state(victim) != crate::format_v4::segment_table::SegmentState::Sealed
+        if segments.state(victim) != crate::format_v5::segment_table::SegmentState::Sealed
             || segments.seal_lsn(victim) != buffer.seal_lsn
         {
             self.reclaim.stats.proposals_rejected_source += 1;
@@ -824,7 +824,7 @@ impl Volume {
 
     fn finish_victim(&mut self, victim: u32) {
         let segments = &mut self.log.segments;
-        if segments.state(victim) != crate::format_v4::segment_table::SegmentState::Sealed {
+        if segments.state(victim) != crate::format_v5::segment_table::SegmentState::Sealed {
             // The last payload died while the windows were applied; the remap released it.
             return;
         }
@@ -1089,7 +1089,7 @@ impl Volume {
                 return Ok(());
             };
             if self.log.segments.state(segment)
-                != crate::format_v4::segment_table::SegmentState::Free
+                != crate::format_v5::segment_table::SegmentState::Free
             {
                 // Reallocated while it waited for a discard slot.
                 continue;
@@ -1174,7 +1174,7 @@ impl Volume {
     /// snapshot, index or table page. Another scan cannot help. Publish the dirty metadata,
     /// then record PendingFree and Free. No foreground I/O interleaves with these checkpoints.
     fn release_pinned_metadata(&mut self) -> Result<bool, MaintenanceError> {
-        use crate::format_v4::segment_table::SegmentState;
+        use crate::format_v5::segment_table::SegmentState;
         if self.reclaim.scan != ScanState::None || !self.reclaim.queue.is_empty() {
             return Ok(false);
         }
@@ -1230,7 +1230,7 @@ impl Volume {
     /// Blocks foreground writes may claim now: the User head's room plus the segments above
     /// the reserve.
     fn user_available(&self) -> u64 {
-        crate::format_v4::heads::user_available_blocks(
+        crate::format_v5::heads::user_available_blocks(
             self.log.geometry,
             self.log.head(HeadId::User).room(self.log.geometry),
             self.log.segments.allocatable_count(),

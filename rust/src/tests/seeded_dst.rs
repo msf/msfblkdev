@@ -2,7 +2,7 @@
 mod plan;
 use super::{FormatOptions, TemporaryBacking};
 use crate::{
-    BLOCK_SIZE, BackingIo, Volume, accounted_io::fault_plan::FaultPlan, format_v4::storage,
+    BLOCK_SIZE, BackingIo, Volume, accounted_io::fault_plan::FaultPlan, format_v5::storage,
 };
 use plan::{Effect::*, Epoch, Plan};
 use std::{

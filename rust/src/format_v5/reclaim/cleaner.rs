@@ -5,7 +5,7 @@ use super::{
     ProposalBuffer,
     scanner::{ScanContext, ScanCursor, ScanReport, Scanner},
 };
-use crate::{BLOCK_SIZE, BackingKind, format_v4::Geometry, wakeup::Wakeup};
+use crate::{BLOCK_SIZE, BackingKind, format_v5::Geometry, wakeup::Wakeup};
 use std::{
     fs::File,
     io,

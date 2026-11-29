@@ -1,5 +1,5 @@
 use super::*;
-use crate::format_v4::{
+use crate::format_v5::{
     Geometry as Layout, HeadId,
     descriptor::{CheckpointDescriptor, CheckpointSlot},
     heads::LogPosition,
@@ -8,7 +8,7 @@ use crate::format_v4::{
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
 use xxhash_rust::xxh3::xxh3_64;
-const FORMAT_VERSION: u8 = crate::format_v4::VERSION;
+const FORMAT_VERSION: u8 = crate::format_v5::VERSION;
 const FOOTER_MAGIC: &[u8; 4] = b"VBLF";
 const RECORD_KIND_WRITE: u8 = 1;
 const FOOTER_LBA_OFFSET: usize = 32;
@@ -78,9 +78,9 @@ fn mapping_arrays(volume: &Volume) -> io::Result<(Vec<u32>, Vec<u64>)> {
                 } else {
                     let mut bytes = AlignedBlock([0; BLOCK_SIZE]);
                     read_block_exact(&mut backing_io, &volume.backing, block, &mut bytes)?;
-                    crate::format_v4::mapping_page::MappingPageRecord::decode(
+                    crate::format_v5::mapping_page::MappingPageRecord::decode(
                         &bytes.0,
-                        &crate::format_v4::mapping_page::PageExpectation {
+                        &crate::format_v5::mapping_page::PageExpectation {
                             geometry,
                             volume_id: volume.log.volume_id,
                             page_id,
@@ -611,7 +611,7 @@ mod checkpoint_batches;
 mod checkpoint_replay;
 mod cleaner_thread;
 mod format_geometry;
-mod format_v4_protocol;
+mod format_v5_protocol;
 mod fsync01;
 mod grouped_release;
 mod inspection;

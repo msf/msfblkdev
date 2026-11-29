@@ -1,7 +1,7 @@
 use super::{Action, FaultPlan};
 use crate::{
     BLOCK_SIZE, BackingIo, FormatOptions, VolumeOpenOptions,
-    format_v4::{storage, volume},
+    format_v5::{storage, volume},
     io_accounting::{Reader, Writer},
 };
 use io_uring::opcode;

@@ -185,7 +185,7 @@ impl MappingIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format_v4::{NO_PREVIOUS_BOUNDARY, RecordKind};
+    use crate::format_v5::{NO_PREVIOUS_BOUNDARY, RecordKind};
 
     fn header(lsn: u64) -> RecordHeader {
         RecordHeader {

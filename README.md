@@ -101,7 +101,7 @@ the log can use those segments again. It has two modes:
 When free segments run short, user writes are throttled: they slow down until cleaning catches
 up. Freed segments are hole-punched on a regular file and discarded with `BLKDISCARD` on a block
 device. [ADR-08](ADR-08-SEGMENTED-LOG-AND-SPACE-RECLAMATION.md) and the module documentation of
-`format_v4::reclaim` describe the cleaner.
+`format_v5::reclaim` describe the cleaner.
 
 `Volume::maintain`, `maintain_for` and `wait_for_cleaner` drive maintenance from a request loop. `reclaim_stats`, `log_writes`, `heap_budget` and `space_usage`
 report it.

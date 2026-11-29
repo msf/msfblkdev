@@ -218,7 +218,7 @@ impl LbaDiscard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format_v4::NO_PREVIOUS_BOUNDARY;
+    use crate::format_v5::NO_PREVIOUS_BOUNDARY;
 
     fn geometry() -> Geometry {
         Geometry::new(1000, 2 + 6 * 16, 16).unwrap()
@@ -291,7 +291,7 @@ mod tests {
         let mut damaged = bytes;
         damaged[40] ^= 1;
         assert!(BackingGrowth::decode(&damaged, geometry, 31).is_err());
-        assert!(crate::format_v4::decode_metadata_framing(&damaged, geometry, 31).is_ok());
+        assert!(crate::format_v5::decode_metadata_framing(&damaged, geometry, 31).is_ok());
         for (previous, new) in [
             (2 + 6 * 16, 2 + 6 * 16),
             (2 + 6 * 16, 2 + 5 * 16),

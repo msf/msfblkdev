@@ -645,7 +645,7 @@ pub(crate) fn filled<T: Clone>(length: usize, value: T) -> io::Result<Box<[T]>> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format_v4::{NO_PREVIOUS_BOUNDARY, RecordKind};
+    use crate::format_v5::{NO_PREVIOUS_BOUNDARY, RecordKind};
 
     fn geometry() -> Geometry {
         Geometry::new(1000, 2 + 6 * 8, 8).unwrap()

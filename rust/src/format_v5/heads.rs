@@ -217,7 +217,7 @@ pub(crate) fn user_available_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format_v4::RecordKind;
+    use crate::format_v5::RecordKind;
 
     fn geometry() -> Geometry {
         Geometry::new(1000, 2 + 6 * 8, 8).unwrap()

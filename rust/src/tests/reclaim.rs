@@ -1,7 +1,7 @@
 //! Raw reclamation through the cleaner thread: wraparound, release, stale sources, discard
 //! and growth.
 use super::*;
-use crate::format_v4::segment_table::SegmentState;
+use crate::format_v5::segment_table::SegmentState;
 use crate::{BackingDiscard, MaintenanceStep, SelectionMode};
 use std::time::Duration;
 
@@ -783,7 +783,7 @@ fn metadata_only_stuck_victim() -> io::Result<(TemporaryBacking, Volume)> {
 fn pressure_publishes_a_metadata_only_victim_without_reopen() -> io::Result<()> {
     let (backing, mut volume) = metadata_only_stuck_victim()?;
     let g = volume.log.geometry;
-    let available = crate::format_v4::heads::user_available_blocks(
+    let available = crate::format_v5::heads::user_available_blocks(
         g,
         volume.log.head(HeadId::User).room(g),
         volume.log.segments.allocatable_count(),
@@ -953,13 +953,13 @@ fn active_cleaner_cleans_a_log_where_no_segment_is_a_quarter_dead() -> io::Resul
         volume.write_block(lba, &value(10_000 + lba))?;
     }
     volume.flush()?;
-    let floor = crate::format_v4::reclaim::select::idle_minimum_dead(volume.log.geometry);
+    let floor = crate::format_v5::reclaim::select::idle_minimum_dead(volume.log.geometry);
     let sealed: Vec<u32> = (0..volume.log.geometry.segment_count)
         .filter(|&segment| volume.log.segments.state(segment) == SegmentState::Sealed)
         .collect();
     assert!(!sealed.is_empty());
     for &segment in &sealed {
-        let dead = crate::format_v4::reclaim::select::dead_blocks(&volume.log, segment);
+        let dead = crate::format_v5::reclaim::select::dead_blocks(&volume.log, segment);
         assert!(dead > 0 && dead < floor, "segment {segment}: {dead} dead");
     }
     drain(&mut volume, SelectionMode::Idle, MAXIMUM_STEPS)?;

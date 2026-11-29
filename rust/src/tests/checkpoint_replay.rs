@@ -1,5 +1,5 @@
 use super::*;
-use crate::format_v4::checkpoint_load;
+use crate::format_v5::checkpoint_load;
 
 fn small_volume(volume_blocks: u32) -> io::Result<TemporaryBacking> {
     let backing = TemporaryBacking::new()?;
@@ -30,9 +30,9 @@ fn snapshot_entries(
     let boundary = loaded.log.index.snapshot_block(page_id);
     let mut bytes = AlignedBlock([0; BLOCK_SIZE]);
     read_block_exact(&mut BackingIo::new(None)?, &file, boundary, &mut bytes)?;
-    let record = crate::format_v4::mapping_page::MappingPageRecord::decode(
+    let record = crate::format_v5::mapping_page::MappingPageRecord::decode(
         &bytes.0,
-        &crate::format_v4::mapping_page::PageExpectation {
+        &crate::format_v5::mapping_page::PageExpectation {
             geometry: loaded.log.geometry,
             volume_id: loaded.log.volume_id,
             page_id,

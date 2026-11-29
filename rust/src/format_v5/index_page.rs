@@ -140,7 +140,7 @@ impl MappingIndexPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format_v4::NO_PREVIOUS_BOUNDARY;
+    use crate::format_v5::NO_PREVIOUS_BOUNDARY;
 
     fn geometry() -> Geometry {
         // 100 GiB logical: 78,020 mapping pages, 78 direct pages, one indirect page.
@@ -244,7 +244,7 @@ mod tests {
         ] {
             let mut bytes = original;
             bytes[offset] = value;
-            crate::format_v4::test_support::reseal_metadata(&mut bytes, offset);
+            crate::format_v5::test_support::reseal_metadata(&mut bytes, offset);
             assert!(
                 MappingIndexPage::decode(&bytes, &expected).is_err(),
                 "offset={offset} value={value}"

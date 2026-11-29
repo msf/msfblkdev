@@ -91,7 +91,7 @@ fn batched_reads_fill_each_buffer_from_its_own_block() -> io::Result<()> {
     let backing = numbered_backing(200)?;
     let file = backing.reopen()?;
     let mut io = BackingIo::new(None)?;
-    let mut buffers = crate::format_v4::checkpoint_load::read_buffers()?;
+    let mut buffers = crate::format_v5::checkpoint_load::read_buffers()?;
     let blocks: Vec<u32> = (0..crate::accounted_io::READ_BATCH_BLOCKS as u32)
         .map(|index| (index * 7 + 3) % 200)
         .collect();
@@ -110,7 +110,7 @@ fn a_short_read_fails_its_batch_after_every_read_completes() -> io::Result<()> {
     let backing = numbered_backing(4)?;
     let file = backing.reopen()?;
     let mut io = BackingIo::new(None)?;
-    let mut buffers = crate::format_v4::checkpoint_load::read_buffers()?;
+    let mut buffers = crate::format_v5::checkpoint_load::read_buffers()?;
     // Block 9 lies past the end of the file, so its read returns zero bytes.
     let error = io
         .read_blocks(&file, &[0, 9, 3], &mut buffers)

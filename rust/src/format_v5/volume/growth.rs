@@ -1,5 +1,5 @@
 use super::*;
-use crate::format_v4::{RecordKind, small_records::BackingGrowth};
+use crate::format_v5::{RecordKind, small_records::BackingGrowth};
 use std::io::{Seek, SeekFrom};
 
 impl Volume {

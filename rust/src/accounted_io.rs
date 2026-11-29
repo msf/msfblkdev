@@ -67,7 +67,7 @@ pub(super) struct BackingIo {
     /// Set only after a successful FSYNC-01 baseline. Any unretained mutation invalidates it.
     pub(crate) records_only: bool,
     accounting: Option<Writer>,
-    pub(super) mapping_io: crate::format_v4::metrics::MappingIo,
+    pub(super) mapping_io: crate::format_v5::metrics::MappingIo,
     #[cfg(test)]
     pub(super) metadata_short_write: Option<(u32, usize)>,
     #[cfg(test)]
@@ -98,7 +98,7 @@ impl BackingIo {
             write_limits: WriteLimits::UNSPLIT,
             accounting,
             records_only: false,
-            mapping_io: crate::format_v4::metrics::MappingIo::default(),
+            mapping_io: crate::format_v5::metrics::MappingIo::default(),
             #[cfg(test)]
             metadata_short_write: None,
             #[cfg(test)]

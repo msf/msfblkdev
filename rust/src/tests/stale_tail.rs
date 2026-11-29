@@ -75,7 +75,7 @@ fn rejects_invalid_footer_with_zero_payloads() -> io::Result<()> {
     )?;
     let footer = raw_footer(volume_id, FORMAT_LSN + 2, clear_start - 1, clear_start);
     assert_raw_footer_checksum_valid(&footer);
-    assert!(crate::format_v4::data_record::DataRecord::decode(&footer, layout, volume_id).is_err());
+    assert!(crate::format_v5::data_record::DataRecord::decode(&footer, layout, volume_id).is_err());
     file.write_all_at(&footer, u64::from(clear_start) * BLOCK_SIZE as u64)?;
     let preserved_block = layout.segment_start(2)?;
     file.write_all_at(
@@ -115,7 +115,7 @@ fn rejects_invalid_footer_above_maximum_payloads() -> io::Result<()> {
         invalid_footer_block,
     );
     assert_raw_footer_checksum_valid(&footer);
-    assert!(crate::format_v4::data_record::DataRecord::decode(&footer, layout, volume_id).is_err());
+    assert!(crate::format_v5::data_record::DataRecord::decode(&footer, layout, volume_id).is_err());
     file.write_all_at(&footer, u64::from(invalid_footer_block) * BLOCK_SIZE as u64)?;
     file.sync_all()?;
     drop(file);
@@ -226,7 +226,7 @@ fn recover_after_stale_tail_crash(test_name: &str, failpoint: &str) -> io::Resul
 /// Sanitation batches of the User head's segment remainder (397 blocks) and the whole
 /// Relocation segment (400 blocks): the failpoint index names a batch on either head.
 fn sanitation_batches() -> u64 {
-    u64::from(PROBE_SEGMENT_BLOCKS).div_ceil(crate::format_v4::storage::BATCH_BLOCKS as u64)
+    u64::from(PROBE_SEGMENT_BLOCKS).div_ceil(crate::format_v5::storage::BATCH_BLOCKS as u64)
 }
 
 #[test]

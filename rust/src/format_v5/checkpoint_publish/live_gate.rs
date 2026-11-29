@@ -1,7 +1,7 @@
 //! Test-only rendezvous: let the guest insert blkdebug after B's records sync but
 //! before its descriptor write. Neither the hook nor the runner emulates an I/O result.
 use super::{CheckpointDescriptor, Log, io};
-use crate::format_v4::{geometry::TABLE_ENTRIES, segment_table::SegmentState};
+use crate::format_v5::{geometry::TABLE_ENTRIES, segment_table::SegmentState};
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,

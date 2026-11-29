@@ -1,6 +1,6 @@
 //! File-backed tests of the format-4 on-disk protocol below the public engine.
 use super::*;
-use crate::format_v4::{
+use crate::format_v5::{
     HeadId, NO_PREVIOUS_BOUNDARY, RecordHeader, RecordKind, checkpoint_load,
     data_record::DataRecord,
     descriptor::{CheckpointDescriptor, CheckpointSlot},
@@ -144,9 +144,9 @@ fn mapping(
             } else {
                 let mut bytes = AlignedBlock([0; BLOCK_SIZE]);
                 read_block_exact(&mut fixture.io, &fixture.file, block, &mut bytes)?;
-                crate::format_v4::mapping_page::MappingPageRecord::decode(
+                crate::format_v5::mapping_page::MappingPageRecord::decode(
                     &bytes.0,
-                    &crate::format_v4::mapping_page::PageExpectation {
+                    &crate::format_v5::mapping_page::PageExpectation {
                         geometry: log.geometry,
                         volume_id: log.volume_id,
                         page_id,
@@ -421,7 +421,7 @@ fn recovery_merges_both_heads_by_global_lsn_and_follows_durable_links() -> io::R
 
 #[test]
 fn replay_cursor_skips_intact_old_metadata_but_not_damaged_framing() -> io::Result<()> {
-    use crate::format_v4::{small_records::LbaDiscard, tail::probe_next};
+    use crate::format_v5::{small_records::LbaDiscard, tail::probe_next};
 
     let mut fixture = Fixture::new()?;
     let log = fixture.load()?.log;
@@ -526,7 +526,7 @@ fn torn_data_footer_ends_the_prefix_but_torn_metadata_fails_closed() -> io::Resu
     let header = fixture.append_data(&mut log, HeadId::User, &[(1, 0x11)])?;
     let mut future = fixture.read_block(header.boundary)?;
     future[5] = 6;
-    crate::format_v4::seal_block(&mut future);
+    crate::format_v5::seal_block(&mut future);
     fixture
         .raw()?
         .write_all_at(&future, u64::from(header.boundary) * BLOCK_SIZE as u64)?;

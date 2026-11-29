@@ -1,6 +1,6 @@
 //! ADR-11: the read-only view and the offline check against images the engine wrote.
 use super::*;
-use crate::format_v4::{
+use crate::format_v5::{
     RecordKind, data_record::DataRecord, decode_metadata_record, segment_table::SegmentState,
 };
 use crate::{CheckReport, Finding, RootStatus, SelectionMode, Severity, VolumeView};
@@ -312,7 +312,7 @@ fn view_restarts_when_the_writer_replaces_the_selected_root() -> io::Result<()> 
         }
         panic!("the writer never reused the old root's table page");
     };
-    let view = crate::format_v4::readonly::open_readonly_with(&backing.0, &mut overwrite_the_root)?;
+    let view = crate::format_v5::readonly::open_readonly_with(&backing.0, &mut overwrite_the_root)?;
     assert_eq!(view.restarts, 1);
     assert_valid_roots(&view);
     assert!(view.checkpoint_lsn() > old.checkpoint_lsn);

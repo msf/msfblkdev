@@ -1,6 +1,6 @@
 //! Victim selection: greedy under pressure and while the active cleaner runs, cost-benefit
 //! when idle (ADR-08, F2FS §2.5).
-use crate::format_v4::{Geometry, log::Log, segment_table::SegmentState};
+use crate::format_v5::{Geometry, log::Log, segment_table::SegmentState};
 
 /// Idle cleaning takes a victim only when at least this fraction of the segment is dead. Every
 /// sealed segment has a dead link block and dead footers, so without a floor idle cleaning would

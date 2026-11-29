@@ -1,7 +1,7 @@
 //! Maintenance timing policy with an injectable clock. The daemon feeds real instants; tests
 //! feed synthetic ones. The engine's backing I/O is synchronous, so a due maintenance step runs
 //! at the next safe boundary after its deadline, not within a fixed wall-clock delay.
-use crate::{BLOCK_SIZE, format_v4::Geometry};
+use crate::{BLOCK_SIZE, format_v5::Geometry};
 use std::time::{Duration, Instant};
 
 /// Default gap without requests before idle maintenance runs (ADR-08 candidate range 1–5 ms).

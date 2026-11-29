@@ -1,5 +1,5 @@
 use super::*;
-use crate::format_v4::{
+use crate::format_v5::{
     checkpoint_load,
     mapping_page::{MappingPageRecord, PageExpectation},
 };
@@ -7,7 +7,7 @@ use crate::io_accounting::{Reader, Writer};
 use crate::mapping_cache::sizing::Sizing;
 
 /// Mapping snapshots per positional write.
-const BATCH: u32 = crate::format_v4::storage::METADATA_BATCH_BLOCKS as u32;
+const BATCH: u32 = crate::format_v5::storage::METADATA_BATCH_BLOCKS as u32;
 /// Dirty pages that fill two snapshot batches and start a third.
 const PAGES: u32 = 2 * BATCH + 1;
 

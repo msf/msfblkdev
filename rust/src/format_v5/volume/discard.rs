@@ -1,5 +1,5 @@
 use super::*;
-use crate::format_v4::{
+use crate::format_v5::{
     RecordKind,
     reservation::{Reservation, ensure_user_space},
     small_records::LbaDiscard,

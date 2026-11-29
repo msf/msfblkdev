@@ -1,6 +1,6 @@
 //! Scans one sealed victim through fixed windows and records the candidates it holds.
 use super::{Entry, MetadataKind, ProposalBuffer};
-use crate::format_v4::{
+use crate::format_v5::{
     FIRST_SEGMENT_BLOCK, Geometry, NO_PREVIOUS_BOUNDARY, RecordHeader, RecordKind,
     data_record::DataRecord, decode_metadata_framing, index_page::MappingIndexLevel,
     looks_like_record,
