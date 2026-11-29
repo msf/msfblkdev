@@ -102,6 +102,9 @@ class Phase:
     daemon_cpu_seconds: float | None
     client_cpu_seconds: float
     observation: dict[str, object] | None = None
+    # The client process's whole time, start to exit: `seconds` spans only its operations. The rest
+    # (process start, database open and close) is time the daemon spends without client load.
+    wall_seconds: float | None = None
 
 
 @dataclass
@@ -620,8 +623,10 @@ def measured_phase(bench: Bench, name: str, units: int, seed: int) -> Phase:
         raise Failure(f"daemon exited with {bench.daemon.process.returncode} before {name}")
     device_before, medium_before = counters(bench)
     daemon_before = daemon_cpu_seconds(bench)
+    started = time.monotonic()
     with observer(bench, name) as watched:
         result = bench.client.window(bench, name, units, seed)
+    wall_seconds = time.monotonic() - started
     device_after, medium_after = counters(bench)
     daemon_after = daemon_cpu_seconds(bench)
     device_bytes = device_after.write_bytes - device_before.write_bytes
@@ -636,13 +641,15 @@ def measured_phase(bench: Bench, name: str, units: int, seed: int) -> Phase:
         discards=device_after.discard_requests - device_before.discard_requests,
         daemon_cpu_seconds=round(daemon_after - daemon_before, 3) if daemon_before is not None else None,
         client_cpu_seconds=round(result.client_cpu_seconds, 3),
-        observation=watched.summary,
+        observation=watched.summary, wall_seconds=round(wall_seconds, 3),
     )
     bench.phases.append(phase)
     snapshot_backing(bench, name)
     note(bench, f"{name}: {phase.operations} units {phase.operations_per_second}/s "
                 f"device={device_bytes // MIB} MiB medium={backing // MIB} MiB "
-                f"WA={phase.write_amplification} discards={phase.discards}")
+                f"WA={phase.write_amplification} discards={phase.discards} "
+                f"client_wall={wall_seconds:.1f}s operations_span={seconds:.1f}s "
+                f"client_without_load={wall_seconds - seconds:.1f}s")
     return phase
 
 

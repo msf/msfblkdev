@@ -50,6 +50,7 @@ class Measure:
 
 MEASURES = [
     Measure("tps", "Throughput", "units/s", "higher"),
+    Measure("tps_wall", "Throughput over the client's whole run time (with start and close)", "units/s", "higher"),
     Measure("write_p50", "Write latency p50", "µs", "lower"),
     Measure("write_p99", "Write latency p99", "µs", "lower"),
     Measure("write_p999", "Write latency p99.9", "µs", "lower"),
@@ -86,6 +87,8 @@ def window_measures(summary: dict, phases: list[dict]) -> dict[str, float | None
 
     return {
         "tps": mean([phase["operations_per_second"] for phase in phases]),
+        "tps_wall": mean([phase["operations"] / phase["wall_seconds"] if phase.get("wall_seconds") else None
+                          for phase in phases]),
         "write_p50": mean([phase["latency"].get(write, {}).get("p50") for phase in phases]),
         "write_p99": mean([phase["latency"].get(write, {}).get("p99") for phase in phases]),
         "write_p999": mean([phase["latency"].get(write, {}).get("p999") for phase in phases]),

@@ -24,6 +24,7 @@ class ReportTest(unittest.TestCase):
                       phase("window-02", 200, 100, 2.0), phase("window-03", 400, 300, 1.0))
         measures = report.run_measures(run)
         self.assertEqual(measures["tps"], 300)
+        self.assertIsNone(measures["tps_wall"])  # summaries from before wall_seconds
         self.assertEqual(measures["write_p99"], 200)
         self.assertEqual(measures["write_amplification"], 1.5)
         self.assertEqual(measures["daemon_cpu_us"], 1000)
@@ -52,8 +53,9 @@ class ReportTest(unittest.TestCase):
             page = report.write(matrix).read_text()
             self.assertIn("<th>ours: raw LV</th><td>1/2</td>", page)
             self.assertIn("<th>baseline: XFS on LVM thin</th><td>1/1</td>", page)
-            # read_p99 has data; the CPU charts too: every measure gets a chart.
-            self.assertEqual(page.count("<svg"), len(report.MEASURES))
+            # Every measure with data gets a chart; these summaries lack wall time and cleaner totals.
+            missing = {"tps_wall", "pressure_steps_per_k", "checkpoints_per_freed"}
+            self.assertEqual(page.count('role="img"'), len(report.MEASURES) - len(missing))
             self.assertIn("YCSB A on SQLite", page)
 
 
