@@ -3,9 +3,8 @@
 Open `report.html` for the tables, the charts, the time plots of every run and the exact commands.
 This file records how the runs were made and what they show.
 
-**Status (2026-11-29 12:00 UTC):** the raw-LV runs and the file-backing fio runs of both
-versions are complete. The file-backing database runs (`sqlite-a`, `rocksdb-a` on `xfs-lv` and
-`ext4-lv`) are still in the queue.
+All 26 runs of this comparison passed (2026-11-29, 00:29-14:05 UTC). [Test setup](#test-setup)
+at the end explains the RAM disk under every stack.
 
 ## 2026-11-29: v2.4 against v2.8
 
@@ -32,11 +31,12 @@ versions are complete. The file-backing database runs (`sqlite-a`, `rocksdb-a` o
     depth 32 on the raw device, filled and overwritten at 90%, 95% and 100% of its size.
 - **Definitions:** throughput, latency, WA and daemon CPU per operation are as in
   [Definitions](#definitions) below.
-- **Backings:** `raw-lv` for every benchmark; `xfs-lv` and `ext4-lv` for `fio-uniform`. The host
+- **Backings:** `raw-lv` for every benchmark; `xfs-lv` and `ext4-lv` for `sqlite-a`, `rocksdb-a`
+  and `fio-uniform`. The host
   XFS under `xfs-lv` is now made with `rmapbt=0,reflink=0` (`9f5651f`). That leaves a backing file
   of 8,946 MiB, against 8,819 MiB on 2026-11-28. `ext4-lv` is unchanged (8,921 MiB).
 - **Order:** on the raw LV, v2.8 ran from 00:29 to 03:34 UTC and v2.4 from 03:34 to 06:47 UTC.
-  On the file backings, both versions ran from 10:08 to 11:17 UTC. Each matrix ran one run at a
+  On the file backings, both versions ran from 10:08 to 14:05 UTC: fio first, then the databases. Each matrix ran one run at a
   time in a shuffled order. The evidence is in `evidence/night-2026-11-29/` on fw13.
 
 ### Failed and excluded runs
@@ -71,12 +71,20 @@ come from the daemon's totals for the whole run.
 |---|---|---:|---|---:|---:|---:|---:|
 | sqlite-a | ours, raw LV (v2.4) | 9,577 | 93 / 535 / 10,009 | 3.12 | 43.9 | 0.0 | 1.40 |
 |  | ours, raw LV (v2.8) | 11,106 (+16%) | 75 / 452 / 9,669 | 2.85 | 32.8 | 0.0 | 0.33 |
+|  | ours, file on XFS LV (v2.4) | 5,930 | 186 / 595 / 13,142 | 3.32 | 89.5 | 0.0 | 1.40 |
+|  | ours, file on XFS LV (v2.8) | 6,713 (+13%) | 162 / 520 / 12,776 | 2.99 | 72.0 | 0.0 | 0.36 |
+|  | ours, file on ext4 LV (v2.4) | 7,086 | 148 / 602 / 12,270 | 3.31 | 63.1 | 0.0 | 1.35 |
+|  | ours, file on ext4 LV (v2.8) | 8,068 (+14%) | 126 / 564 / 12,443 | 2.97 | 49.4 | 0.0 | 0.35 |
 | sqlite-b | ours, raw LV (v2.4) | 24,327 | 196 / 910 / 8,711 | 4.60 | 6.8 | 0.0 | 1.66 |
 |  | ours, raw LV (v2.8) | 25,282 (+4%) | 160 / 898 / 9,153 | 5.23 | 5.8 | 0.0 | 1.15 |
 | sqlite-a-zipf | ours, raw LV (v2.4) | 9,728 | 93 / 530 / 8,747 | 2.88 | 42.1 | 0.0 | 1.42 |
 |  | ours, raw LV (v2.8) | 11,242 (+16%) | 76 / 454 / 8,442 | 2.56 | 30.5 | 0.0 | 0.32 |
 | rocksdb-a | ours, raw LV (v2.4) | 6,912 | 193 / 308 / 9,831 | 1.35 | 59.9 | 0.0 | 0.91 |
 |  | ours, raw LV (v2.8) | 8,172 (+18%) | 156 / 274 / 8,307 | 1.40 | 41.8 | 0.0 | 0.41 |
+|  | ours, file on XFS LV (v2.4) | 4,549 | 322 / 622 / 11,470 | 1.35 | 105.5 | 0.0 | 0.87 |
+|  | ours, file on XFS LV (v2.8) | 6,087 (+34%) | 255 / 395 / 9,787 | 1.33 | 67.4 | 0.0 | 0.44 |
+|  | ours, file on ext4 LV (v2.4) | 5,090 | 282 / 524 / 11,813 | 1.34 | 81.1 | 0.0 | 0.86 |
+|  | ours, file on ext4 LV (v2.8) | 6,634 (+30%) | 222 / 349 / 8,793 | 1.37 | 53.3 | 0.0 | 0.44 |
 | rocksdb-b | ours, raw LV (v2.4) | 25,737 | 205 / 805 / 9,766 | 1.68 | 7.3 | 0.0 | 1.29 |
 |  | ours, raw LV (v2.8) | 27,770 (+8%) | 164 / 744 / 8,294 | 1.68 | 5.4 | 0.0 | 1.02 |
 | rocksdb-a-zipf | ours, raw LV (v2.4) | 7,545 | 184 / 283 / 8,064 | 1.43 | 55.1 | 0.0 | 0.91 |
@@ -94,7 +102,7 @@ come from the daemon's totals for the whole run.
 
 ### What changed from v2.4 to v2.8
 
-1. **All database workloads are faster.** Throughput is 4-18% higher, and daemon CPU per
+1. **All database workloads on the raw LV are faster.** Throughput is 4-18% higher, and daemon CPU per
    operation is 15-30% lower. Write p50 and p99 are lower in all 6 cells. WA is 9-11% lower on
    SQLite A, within 4% on RocksDB, and 14% higher on `sqlite-b` (see the limits above).
 2. **fio at 90% fill is better on throughput, WA and CPU:** 10% more throughput, 10% less WA and
@@ -113,14 +121,17 @@ come from the daemon's totals for the whole run.
 5. **On the file backings, fio at 100% fill shows the same trade as on the raw LV.** Throughput is
    1% higher on both. WA is 5-6% higher. Write p99 is 12-13 times higher (3.7 to 43.8 ms on XFS,
    2.7 to 34.3 ms on ext4), and p99.9 is 38-39% lower.
-6. **`raw-lv` is still the fastest backing for fio:** 32,552 IOPS on v2.8, against 20,969 on
-   `ext4-lv` and 17,773 on `xfs-lv`.
-7. **XFS without `rmapbt` and `reflink` makes `xfs-lv` faster.** v2.4 on `xfs-lv` did 17,543 IOPS
-   with a WA of 15.5. On 2026-11-28 it did 12,559 IOPS with a WA of 19.8. The `ext4-lv` result of
-   v2.4 changed by 6% between the two dates (21,982 to 20,767), so most of the `xfs-lv` gain comes
-   from the XFS options. Two effects are likely: the backing file is 127 MiB larger, which gives the
-   cleaner more spare space, and XFS no longer updates the reverse-mapping btree. This is an
-   inference; we did not measure each effect alone.
+6. **On the file backings, the databases gain more than on the raw LV.** v2.8 is 13-14% faster on
+   SQLite A and 30-34% faster on RocksDB A. Daemon CPU per operation is 20-22% lower on SQLite and
+   34-36% lower on RocksDB. Write p50 and p99 are lower in all 4 cells, and WA is about the same.
+7. **`raw-lv` is still the fastest backing.** On v2.8, SQLite A does 11,106 ops/s on `raw-lv`,
+   8,068 on `ext4-lv` and 6,713 on `xfs-lv`. fio does 32,552, 20,969 and 17,773 IOPS.
+8. **XFS without `rmapbt` and `reflink` helps fio, not the databases.** v2.4 on `xfs-lv` did 17,543
+   IOPS with a WA of 15.5, against 12,559 IOPS and a WA of 19.8 on 2026-11-28. Its databases
+   changed by 1-3% (SQLite A 5,763 to 5,930, RocksDB A 4,583 to 4,549). `ext4-lv` changed by
+   6% or less between the two dates. fio at 100% fill is bound by cleaning, and the new XFS leaves
+   a backing file 127 MiB larger, so the cleaner has more spare space. We think the larger file
+   explains most of the fio gain. This is an inference; we did not measure each effect alone.
 
 ## 2026-11-28: v2.4 on three backings (superseded)
 
@@ -215,3 +226,16 @@ The full evidence is on fw13 at
 `evidence/aged-sqlite-matrix-1795831553508973672/`, which Git ignores (836 MB). It includes
 `perf.data` for every run, the per-second latency series and the raw mpstat, pidstat and iostat
 output. `tools/aged-sqlite/bundle.sh` made this directory from that evidence; those files are in Git history at `6603698`.
+
+## Test setup
+
+Every stack runs on one brd RAM disk (`/dev/ram0`), set up by `tools/aged-sqlite/ram-lvm.sh`.
+Each stack gets exactly 9 GiB of raw space: a logical volume in volume group `bench`, a thin pool,
+or dm-integrity on a logical volume. A filesystem, a thin pool or dm-integrity pays its own
+overhead from those 9 GiB. The host's NVMe disk sees none of the benchmark's writes.
+
+A RAM disk has no device latency, no flash translation layer and no write cache. So these results
+measure the software path: our daemon and ublk, the host filesystems, dm-thin and dm-integrity. On
+an SSD, every write also waits for the device. The time that our software adds is then a smaller
+part of each write, and the gaps between the stacks are likely smaller. This is an expectation;
+these runs do not measure it.

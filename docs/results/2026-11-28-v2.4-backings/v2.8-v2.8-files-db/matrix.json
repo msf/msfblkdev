@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "xfs-lv": "ours: file on XFS LV",
+    "ext4-lv": "ours: file on ext4 LV"
+  },
+  "benchmarks": {
+    "sqlite-a": "YCSB A on SQLite",
+    "rocksdb-a": "YCSB A on RocksDB"
+  },
+  "repeats": 1,
+  "order_seed": 20261127,
+  "order": [
+    "ext4-lv__rocksdb-a__r1",
+    "xfs-lv__rocksdb-a__r1",
+    "ext4-lv__sqlite-a__r1",
+    "xfs-lv__sqlite-a__r1"
+  ],
+  "daemon": {
+    "path": "/home/miguel/play/msfblkdev/evidence/night-2026-11-29/bin/v2.8/msfblkd",
+    "sha256": "89dc04b2742a89630a37fea6854cd03afe04a3cb68ed4ceaf61dabee82c77551",
+    "commit": "v2.8-0-g717ccf5",
+    "msfblkctl": {
+      "path": "/home/miguel/play/msfblkdev/evidence/night-2026-11-29/bin/v2.8/msfblkctl",
+      "sha256": "22af9be6d4d1cf2f43aaee185626fba3dc43e484d9ee5d9454a0a6f14b7e1ad5"
+    }
+  }
+}

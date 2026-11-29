@@ -4,7 +4,8 @@ Open `report.html` for the tables, the charts, the time plots of every run and t
 This file records how the runs were made and what they show.
 
 All 12 baseline runs and both versions of our daemon on the raw LV passed. The baselines do not
-depend on our version, so each baseline cell has one run.
+depend on our version, so each baseline cell has one run. [Test setup](#test-setup) at the end explains the RAM disk
+under every stack.
 
 ## 2026-11-29: v2.4, v2.8 and the thin baselines
 
@@ -163,3 +164,16 @@ is in Git history: `git show 6603698:docs/results/2026-11-28-v2.5-vs-thin/report
 
 The full evidence is on fw13 at `evidence/aged-sqlite-matrix-1795858963124352499/`, which Git
 ignores. `tools/aged-sqlite/bundle.sh` made this directory from it; those files are in Git history at `6603698`.
+
+## Test setup
+
+Every stack runs on one brd RAM disk (`/dev/ram0`), set up by `tools/aged-sqlite/ram-lvm.sh`.
+Each stack gets exactly 9 GiB of raw space: a logical volume in volume group `bench`, a thin pool,
+or dm-integrity on a logical volume. A filesystem, a thin pool or dm-integrity pays its own
+overhead from those 9 GiB. The host's NVMe disk sees none of the benchmark's writes.
+
+A RAM disk has no device latency, no flash translation layer and no write cache. So these results
+measure the software path: our daemon and ublk, dm-thin and dm-integrity. On an SSD, every write
+also waits for the device. The time that each stack's software adds is then a smaller part of each
+write, and the gaps between the stacks are likely smaller. This is an expectation; these runs do
+not measure it.

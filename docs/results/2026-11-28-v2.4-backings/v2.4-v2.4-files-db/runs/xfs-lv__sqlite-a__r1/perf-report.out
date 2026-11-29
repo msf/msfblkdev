@@ -1,0 +1,53 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 210K of event 'cpu/cycles/P'
+# Event count (approx.): 880970278595
+#
+# Overhead  Shared Object       Symbol                                                                                                                                                                                                               IPC   [IPC Coverage]
+# ........  ..................  ...................................................................................................................................................................................................................  ....................
+#
+    12.31%  block-storage-ublk  [.] <block_storage::format_v4::volume::Volume>::release_records                                                                                                                                                      -      -            
+     5.56%  [kernel.kallsyms]   [k] __pi_memcpy                                                                                                                                                                                                      -      -            
+     2.97%  block-storage-ublk  [.] xxhash_rust::xxh3::xxh3_stateful_consume_stripes                                                                                                                                                                 -      -            
+     2.45%  libc.so.6           [.] __memmove_avx512_unaligned_erms                                                                                                                                                                                  -      -            
+     1.90%  [brd]               [k] brd_rw_bvec                                                                                                                                                                                                      -      -            
+     1.86%  [kernel.kallsyms]   [k] __pi_memset                                                                                                                                                                                                      -      -            
+     1.65%  [kernel.kallsyms]   [k] xas_load                                                                                                                                                                                                         -      -            
+     1.61%  [xfs]               [k] xfs_alloc_cur_check                                                                                                                                                                                              -      -            
+     1.26%  [kernel.kallsyms]   [k] kernel_init_pages                                                                                                                                                                                                -      -            
+     1.17%  [kernel.kallsyms]   [k] select_task_rq_fair                                                                                                                                                                                              -      -            
+     1.10%  [kernel.kallsyms]   [k] _raw_spin_lock                                                                                                                                                                                                   -      -            
+     1.03%  [kernel.kallsyms]   [k] crc32_lsb_vpclmul_avx512                                                                                                                                                                                         -      -            
+     0.88%  block-storage-ublk  [.] <block_storage::format_v4::mapping_page::MappingPageRecord>::validate                                                                                                                                            -      -            
+     0.86%  block-storage-ublk  [.] <block_storage::format_v4::data_record::DataRecord>::validate                                                                                                                                                    -      -            
+     0.83%  [kernel.kallsyms]   [k] __update_load_avg_cfs_rq                                                                                                                                                                                         -      -            
+     0.81%  libc.so.6           [.] __memset_avx512_unaligned_erms                                                                                                                                                                                   -      -            
+     0.78%  [xfs]               [k] xfs_alloc_get_rec                                                                                                                                                                                                -      -            
+     0.77%  [brd]               [k] brd_lookup_page                                                                                                                                                                                                  -      -            
+     0.74%  [kernel.kallsyms]   [k] psi_group_change                                                                                                                                                                                                 -      -            
+     0.73%  [kernel.kallsyms]   [k] _copy_to_iter                                                                                                                                                                                                    -      -            
+     0.71%  [kernel.kallsyms]   [k] flush_workqueue_prep_pwqs                                                                                                                                                                                        -      -            
+     0.68%  [kernel.kallsyms]   [k] __sched_balance_update_blocked_averages                                                                                                                                                                          -      -            
+     0.66%  [kernel.kallsyms]   [k] __raw_spin_lock_irqsave                                                                                                                                                                                          -      -            
+     0.63%  [xfs]               [k] xfs_inode_item_format                                                                                                                                                                                            -      -            
+     0.63%  [kernel.kallsyms]   [k] native_read_msr                                                                                                                                                                                                  -      -            
+     0.63%  [kernel.kallsyms]   [k] _raw_spin_unlock                                                                                                                                                                                                 -      -            
+     0.62%  [xfs]               [k] xfs_allocbt_init_key_from_rec                                                                                                                                                                                    -      -            
+     0.60%  [xfs]               [k] xfs_alloc_compute_diff                                                                                                                                                                                           -      -            
+     0.60%  [kernel.kallsyms]   [k] read_tsc                                                                                                                                                                                                         -      -            
+     0.60%  [xfs]               [k] xfs_btree_increment                                                                                                                                                                                              -      -            
+     0.59%  [kernel.kallsyms]   [k] perf_pmu_nop_void                                                                                                                                                                                                -      -            
+     0.58%  [kernel.kallsyms]   [k] dequeue_entity                                                                                                                                                                                                   -      -            
+     0.58%  [kernel.kallsyms]   [k] io_wake_function                                                                                                                                                                                                 -      -            
+     0.56%  [kernel.kallsyms]   [k] __update_load_avg_se                                                                                                                                                                                             -      -            
+     0.54%  [kernel.kallsyms]   [k] tctx_task_work                                                                                                                                                                                                   -      -            
+     0.53%  [kernel.kallsyms]   [k] io_cqring_wait                                                                                                                                                                                                   -      -            
+     0.51%  [xfs]               [k] xfs_btree_get_rec                                                                                                                                                                                                -      -            
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#
