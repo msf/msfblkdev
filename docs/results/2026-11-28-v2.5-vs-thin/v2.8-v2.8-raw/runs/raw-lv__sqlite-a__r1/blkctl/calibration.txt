@@ -1,0 +1,40 @@
+volume     5386f02bae479223   format 4   block 4 KiB
+backing    /dev/bench/raw   block device
+
+size
+  logical             2097152 blocks
+  mapped              1615940 blocks    77.1% of logical
+  provisioned         2359296 blocks
+  device              2359296 blocks
+  host allocated                   -
+
+log        287 segments × 8192 blocks = 2351104 blocks
+  used                1757032 blocks    213 sealed or pending-free, 2 open
+  high-water mark     1818626 blocks    end of segment 221
+  live                1615940 blocks    92.0% of used
+  metadata               4824 blocks
+  dead                 136268 blocks    7.8% of used
+  free                 594072 blocks    72 segments + 4248 blocks in open segments
+  reserve               32768 blocks    4 segments, default serve options
+
+segments   sealed 213   pending-free 0   open 2   free 72
+  user head           segment 221
+  relocation head     segment 173
+  oldest seal LSN     84758
+
+checkpoints
+  green               LSN 387127   valid   selected
+  blue                LSN 387126   valid
+  tail                user 0, relocation 0
+
+live fraction of sealed and pending-free segments
+     0-10%                                            0
+    10-20%                                            0
+    20-30%                                            0
+    30-40%                                            0
+    40-50%                                            0
+    50-60%                                            0
+    60-70%                                            0
+    70-80%  ███████                                   25
+    80-90%  █████████████                             45
+   90-100%  ████████████████████████████████████████  143

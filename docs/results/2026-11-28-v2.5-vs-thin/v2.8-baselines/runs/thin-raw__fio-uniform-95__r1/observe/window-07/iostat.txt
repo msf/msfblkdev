@@ -1,0 +1,50 @@
+Linux 7.0.0-44-generic (fw13) 	2026-11-29 	_x86_64_	(24 CPU)
+
+2026-11-29T08:34:07+0000
+Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wkB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dkB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+dm-14           10.00    640.00     0.00   0.00    0.00    64.00 202658.00 810632.00     0.00   0.00    0.00     4.00    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.21  19.20
+dm-18           20.00   1280.00     0.00   0.00    0.00    64.00 203459.00 810672.00     0.00   0.00    0.00     3.98    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.78  49.30
+
+
+2026-11-29T08:34:08+0000
+Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wkB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dkB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+dm-14            0.00      0.00     0.00   0.00    0.00     0.00 276406.00 1105624.00     0.00   0.00    0.00     4.00    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.32  29.00
+dm-18            0.00      0.00     0.00   0.00    0.00     0.00 277486.00 1105624.00     0.00   0.00    0.00     3.98    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    1.07  70.20
+
+
+2026-11-29T08:34:09+0000
+Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wkB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dkB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+dm-14            0.00      0.00     0.00   0.00    0.00     0.00 281893.00 1127572.00     0.00   0.00    0.00     4.00    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.34  30.90
+dm-18            0.00      0.00     0.00   0.00    0.00     0.00 282988.00 1127548.00     0.00   0.00    0.00     3.98    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    1.13  72.50
+
+
+2026-11-29T08:34:10+0000
+Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wkB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dkB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+dm-14            0.00      0.00     0.00   0.00    0.00     0.00 277032.67 1108130.69     0.00   0.00    0.00     4.00    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.29  26.93
+dm-18            0.00      0.00     0.00   0.00    0.00     0.00 278116.83 1108138.61     0.00   0.00    0.00     3.98    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    1.06  67.72
+
+
+2026-11-29T08:34:11+0000
+Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wkB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dkB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+dm-14            0.00      0.00     0.00   0.00    0.00     0.00 274614.00 1098456.00     0.00   0.00    0.00     4.00    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.32  29.80
+dm-18            0.00      0.00     0.00   0.00    0.00     0.00 275686.00 1098452.00     0.00   0.00    0.00     3.98    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    1.03  68.10
+
+
+2026-11-29T08:34:12+0000
+Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wkB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dkB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+dm-14            0.00      0.00     0.00   0.00    0.00     0.00 280070.00 1120280.00     0.00   0.00    0.00     4.00    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.34  30.70
+dm-18            0.00      0.00     0.00   0.00    0.00     0.00 281169.00 1120300.00     0.00   0.00    0.00     3.98    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    1.10  70.40
+
+
+2026-11-29T08:34:13+0000
+Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wkB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dkB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+dm-14            0.00      0.00     0.00   0.00    0.00     0.00 274206.00 1096824.00     0.00   0.00    0.00     4.00    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.33  28.50
+dm-18            0.00      0.00     0.00   0.00    0.00     0.00 275274.00 1096812.00     0.00   0.00    0.00     3.98    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    1.06  70.30
+
+
+2026-11-29T08:34:14+0000
+Device            r/s     rkB/s   rrqm/s  %rrqm r_await rareq-sz     w/s     wkB/s   wrqm/s  %wrqm w_await wareq-sz     d/s     dkB/s   drqm/s  %drqm d_await dareq-sz     f/s f_await  aqu-sz  %util
+dm-14            0.00      0.00     0.00   0.00    0.00     0.00 274856.00 1099424.00     0.00   0.00    0.00     4.00    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    0.33  30.20
+dm-18            0.00      0.00     0.00   0.00    0.00     0.00 275931.00 1099428.00     0.00   0.00    0.00     3.98    0.00      0.00     0.00   0.00    0.00     0.00    0.00    0.00    1.12  72.30
+
+

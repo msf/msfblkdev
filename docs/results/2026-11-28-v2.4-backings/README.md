@@ -1,10 +1,117 @@
-# v2.4: which backing is fastest? (2026-11-28)
+# Backings and versions: v2.4 against v2.8
 
-Open `report.html` for the tables and charts. Under each benchmark, "How the runs evolve" shows
+Open `report.html` for the tables, the charts, the time plots of every run and the exact commands.
+This file records how the runs were made and what they show.
+
+**Status: interim (2026-11-29 08:40 UTC).** The raw-LV runs of both versions are complete. The
+file-backing runs (`xfs-lv`, `ext4-lv`) are still in the queue. The report gets them when they
+finish.
+
+## 2026-11-29: v2.4 against v2.8 on a raw LV
+
+### What ran
+
+- **v2.4 (vA):** `block-storage-ublk` built from `c3ac866`. That commit is the v2.4 engine plus
+  harness commits; its daemon code is the same as the `v2.4` tag. sha256 `fa5e0402b066a74a…`.
+- **v2.8 (vB):** `msfblkd` built from the `v2.8` tag (`717ccf5`). sha256 `89dc04b2742a8963…`.
+- **Build:** both use the Cargo `profiling` profile with frame pointers, and every run records a perf
+  profile. The binaries were copied into the evidence directory before the runs. `matrix.json`
+  records each hash and commit, and the report header shows them.
+- **Method:** one run per cell. A run ages for at least 15 minutes (`--min-minutes 15`) and
+  at least 3 backing sizes of device writes. Then it stops when two consecutive windows agree
+  within 5% on throughput and WA. The measures come from the last 2 windows. For one run, the
+  range in a cell is the spread of those 2 windows. The 2026-11-28 method was 3 short repeats.
+- **Host:** CPUs 0-3 and their SMT siblings 12-15 had a fixed clock of 2.0 GHz (scaling minimum =
+  maximum), and boost was off. The queue checked this before each matrix. The 2026-11-28 runs
+  did not pin the clock.
+- **Benchmarks:** the client filesystem is XFS on the 8 GiB device.
+  - `sqlite-a`, `rocksdb-a`: YCSB A, 50% reads and 50% updates, uniform keys.
+  - `sqlite-a-zipf`, `rocksdb-a-zipf`: YCSB A with Zipfian keys, so a small set of keys is hot.
+  - `sqlite-b`, `rocksdb-b`: YCSB B, 95% reads and 5% updates.
+  - `fio-uniform-90`, `fio-uniform-95`, `fio-uniform`: fio 4 KiB uniform random writes at queue
+    depth 32 on the raw device, filled and overwritten at 90%, 95% and 100% of its size.
+- **Definitions:** throughput, latency, WA and daemon CPU per operation are as in
+  [Definitions](#definitions) below.
+- **Order:** v2.8 ran from 00:29 to 03:34 UTC and v2.4 from 03:34 to 06:47 UTC. Each matrix ran
+  one run at a time in a shuffled order. The evidence is in `evidence/night-2026-11-29/` on fw13.
+
+### Failed and excluded runs
+
+- The first v2.8 `rocksdb-a-zipf` run failed the record-count gate: RocksDB held one key more than
+  the load. go-ycsb's Zipfian key range includes one key past the loaded keys, and an update of
+  that key creates it. The harness now accepts that key (`47bc752`). The rerun passed, and its
+  throughput is within 0.1% of the failed run.
+- No run was excluded.
+
+### Limits of these numbers
+
+- **Idle time between windows:** each window starts a new client. Between the operations of two
+  windows, the client starts and closes, and the harness parses the latency output. The daemon
+  has no load then, and its idle cleaner runs. This time is 0.3-0.6 s per window for fio, about
+  6 s for RocksDB A and about 65 s for `sqlite-b` (12% of the window). WA includes the cleaning in
+  that time. "Throughput" divides by the operation time only. The report also shows "Throughput
+  over each window's wall time".
+- **B workloads age longer:** B writes only about 20 MB/s to the device, so one window takes about
+  10 minutes. `sqlite-b` aged 34 minutes on v2.4 and 42 minutes on v2.8. The v2.8 WA rose in each
+  window, from 4.1 to 5.3. So the two versions stopped at different points of the run.
+- **One run per cell:** a difference smaller than the window spread is noise.
+- v2.8 `rocksdb-a` ran before the harness recorded the wall time of each window. That one cell has
+  no wall-time throughput.
+
+### Results: raw LV, one run each
+
+The change in brackets is v2.8 against v2.4. Pressure steps and checkpoints per freed segment
+come from the daemon's totals for the whole run.
+
+| Benchmark | Stack | ops/s | Write p50 / p99 / p99.9 µs | WA | Daemon CPU/op µs | Pressure steps /1k | Ckpt / freed seg |
+|---|---|---:|---|---:|---:|---:|---:|
+| sqlite-a | ours, raw LV (v2.4) | 9,577 | 93 / 535 / 10,009 | 3.12 | 43.9 | 0.0 | 1.40 |
+|  | ours, raw LV (v2.8) | 11,106 (+16%) | 75 / 452 / 9,669 | 2.85 | 32.8 | 0.0 | 0.33 |
+| sqlite-b | ours, raw LV (v2.4) | 24,327 | 196 / 910 / 8,711 | 4.60 | 6.8 | 0.0 | 1.66 |
+|  | ours, raw LV (v2.8) | 25,282 (+4%) | 160 / 898 / 9,153 | 5.23 | 5.8 | 0.0 | 1.15 |
+| sqlite-a-zipf | ours, raw LV (v2.4) | 9,728 | 93 / 530 / 8,747 | 2.88 | 42.1 | 0.0 | 1.42 |
+|  | ours, raw LV (v2.8) | 11,242 (+16%) | 76 / 454 / 8,442 | 2.56 | 30.5 | 0.0 | 0.32 |
+| rocksdb-a | ours, raw LV (v2.4) | 6,912 | 193 / 308 / 9,831 | 1.35 | 59.9 | 0.0 | 0.91 |
+|  | ours, raw LV (v2.8) | 8,172 (+18%) | 156 / 274 / 8,307 | 1.40 | 41.8 | 0.0 | 0.41 |
+| rocksdb-b | ours, raw LV (v2.4) | 25,737 | 205 / 805 / 9,766 | 1.68 | 7.3 | 0.0 | 1.29 |
+|  | ours, raw LV (v2.8) | 27,770 (+8%) | 164 / 744 / 8,294 | 1.68 | 5.4 | 0.0 | 1.02 |
+| rocksdb-a-zipf | ours, raw LV (v2.4) | 7,545 | 184 / 283 / 8,064 | 1.43 | 55.1 | 0.0 | 0.91 |
+|  | ours, raw LV (v2.8) | 8,831 (+17%) | 150 / 248 / 6,506 | 1.44 | 38.3 | 0.0 | 0.43 |
+| fio-uniform-90 | ours, raw LV (v2.4) | 58,062 | 82 / 11,207 / 15,008 | 6.88 | 25.9 | 0.0 | 1.39 |
+|  | ours, raw LV (v2.8) | 63,865 (+10%) | 152 / 12,321 / 17,302 | 6.17 | 21.7 | 0.0 | 1.25 |
+| fio-uniform-95 | ours, raw LV (v2.4) | 48,970 | 80 / 1,214 / 115,868 | 7.34 | 26.9 | 40.3 | 1.34 |
+|  | ours, raw LV (v2.8) | 44,567 (-9%) | 178 / 16,187 / 18,743 | 8.53 | 30.0 | 1.4 | 1.48 |
+| fio-uniform | ours, raw LV (v2.4) | 34,336 | 80 / 831 / 153,092 | 10.98 | 38.9 | 61.5 | 1.42 |
+|  | ours, raw LV (v2.8) | 32,552 (-5%) | 110 / 19,136 / 92,799 | 11.93 | 41.5 | 22.0 | 1.40 |
+
+### What changed from v2.4 to v2.8
+
+1. **All database workloads are faster.** Throughput is 4-18% higher, and daemon CPU per
+   operation is 15-30% lower. Write p50 and p99 are lower in all 6 cells. WA is 9-11% lower on
+   SQLite A, within 4% on RocksDB, and 14% higher on `sqlite-b` (see the limits above).
+2. **fio at 90% fill is better on throughput, WA and CPU:** 10% more throughput, 10% less WA and
+   16% less CPU per write. Write p50 is 85% higher (82 to 152 µs), and write p99 is 10% higher.
+3. **fio at 95% and 100% fill regresses on throughput, WA and p99.** Throughput is 9% and 5%
+   lower, and WA is 16% and 9% higher. Write p99 is 13 and 23 times higher, but p99.9 is 6 and 1.6
+   times lower.
+   - v2.4 frees space inline when it runs out: 40 and 62 pressure steps per 1,000 user blocks.
+     A few writes wait a long time, which gives the long p99.9.
+   - v2.8 throttles writes while the active cleaner runs: 5.6 million throttle steps at 95%.
+     Many writes wait a short time, which gives the higher p50 and p99.
+   - At 95%, v2.8 copies 4.41 blocks per user block against 3.78 for v2.4 (17% more), and writes
+     2.64 metadata blocks against 2.28. We think the active cleaner picks victims with more live
+     data. This is an inference; we have not checked the victims.
+4. **Checkpoints per freed segment fell on the databases,** from 0.9-1.7 to 0.3-1.2.
+
+## 2026-11-28: v2.4 on three backings (superseded)
+
+These runs used 3 short repeats and a CPU clock that was not pinned. Use the 2026-11-29 numbers to compare versions.
+
+This run's `report.html` is in Git history: `git show 6603698:docs/results/2026-11-28-v2.4-backings/report.html`. Under each benchmark, "How the runs evolve" shows
 throughput and write p99 over time for every run, dead and free space after each phase, and links
 to every `blkctl` snapshot. This file records how the runs were made and what they show.
 
-## What ran
+### What ran
 
 - **Daemon:** `rust/target/profiling/block-storage-ublk`, built at 02:00 UTC from `c3ac866`, which is
   the v2.4 engine (`e786f99`) plus benchmark harness commits. It is a frame-pointer build (Cargo
@@ -30,7 +137,7 @@ to every `blkctl` snapshot. This file records how the runs were made and what th
   cores. The harness was on CPUs 4–11. CPU clock was fixed at 2.0 GHz (boost off). Run-to-run
   spread of throughput was 0.1–2.3%. `kptr_restrict=0`, so the profiles name kernel symbols.
 
-## Definitions
+### Definitions
 
 - **Throughput:** operations per second (fio: 4 KiB writes per second). The value is the median of
   the 3 repeats. Each repeat uses its last two aging windows. The stop rule ends a run when the
@@ -47,7 +154,7 @@ to every `blkctl` snapshot. This file records how the runs were made and what th
 - **Daemon CPU per operation:** the daemon's user and system time in a window, divided by the
   operations in that window.
 
-## Results (median of 3)
+### Results (median of 3)
 
 | Benchmark | Backing | ops/s | WA | Write p50 / p99 / p99.9 µs | Daemon CPU/op |
 |---|---|---:|---:|---|---:|
@@ -63,7 +170,7 @@ to every `blkctl` snapshot. This file records how the runs were made and what th
 
 `raw-lv` is the fastest backing for all three benchmarks.
 
-## What limits each result
+### What limits each result
 
 The evidence comes from `perf-report.out` and `observe/<phase>/summary.json` in each run directory.
 
@@ -83,9 +190,9 @@ The evidence comes from `perf-report.out` and `observe/<phase>/summary.json` in 
    10.9, 16.1 and 19.8. Cleaner work leads fio's profile: `xxh3` 14% and `MappingPageRecord::validate`
    5.6%.
 
-## Evidence
+### Evidence
 
 The full evidence is on fw13 at
 `evidence/aged-sqlite-matrix-1795831553508973672/`, which Git ignores (836 MB). It includes
 `perf.data` for every run, the per-second latency series and the raw mpstat, pidstat and iostat
-output. `tools/aged-sqlite/bundle.sh` made this directory from that evidence.
+output. `tools/aged-sqlite/bundle.sh` made this directory from that evidence; those files are in Git history at `6603698`.

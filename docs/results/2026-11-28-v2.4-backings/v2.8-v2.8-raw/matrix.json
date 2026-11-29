@@ -1,0 +1,38 @@
+{
+  "variants": {
+    "raw-lv": "ours: raw LV"
+  },
+  "benchmarks": {
+    "sqlite-a": "YCSB A on SQLite",
+    "sqlite-b": "YCSB B on SQLite",
+    "sqlite-a-zipf": "YCSB A on SQLite, Zipfian keys",
+    "rocksdb-a": "YCSB A on RocksDB",
+    "rocksdb-b": "YCSB B on RocksDB",
+    "rocksdb-a-zipf": "YCSB A on RocksDB, Zipfian keys",
+    "fio-uniform": "fio 4 KiB random writes, uniform, 100% fill",
+    "fio-uniform-90": "fio 4 KiB random writes, uniform, 90% fill",
+    "fio-uniform-95": "fio 4 KiB random writes, uniform, 95% fill"
+  },
+  "repeats": 1,
+  "order_seed": 20261127,
+  "order": [
+    "raw-lv__rocksdb-a-zipf__r1",
+    "raw-lv__rocksdb-a__r1",
+    "raw-lv__fio-uniform-95__r1",
+    "raw-lv__sqlite-b__r1",
+    "raw-lv__fio-uniform-90__r1",
+    "raw-lv__sqlite-a-zipf__r1",
+    "raw-lv__fio-uniform__r1",
+    "raw-lv__rocksdb-b__r1",
+    "raw-lv__sqlite-a__r1"
+  ],
+  "daemon": {
+    "path": "/home/miguel/play/msfblkdev/evidence/night-2026-11-29/bin/v2.8/msfblkd",
+    "sha256": "89dc04b2742a89630a37fea6854cd03afe04a3cb68ed4ceaf61dabee82c77551",
+    "commit": "v2.8-0-g717ccf5",
+    "msfblkctl": {
+      "path": "/home/miguel/play/msfblkdev/evidence/night-2026-11-29/bin/v2.8/msfblkctl",
+      "sha256": "22af9be6d4d1cf2f43aaee185626fba3dc43e484d9ee5d9454a0a6f14b7e1ad5"
+    }
+  }
+}

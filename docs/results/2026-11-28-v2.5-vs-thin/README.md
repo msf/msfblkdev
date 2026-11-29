@@ -1,9 +1,93 @@
-# v2.5 on a raw LV against LVM thin, with and without dm-integrity (2026-11-28, provisional)
+# Our raw LV against LVM thin, with and without dm-integrity: v2.4 and v2.8
 
-Open `report.html` for the tables, the charts and how each run evolves. The results are
-**provisional**: 4 of 27 runs are missing or excluded (see below).
+Open `report.html` for the tables, the charts, the time plots of every run and the exact commands.
+This file records how the runs were made and what they show.
 
-## What ran
+**Status: interim (2026-11-29 08:40 UTC).** v2.4 and v2.8 on the raw LV are complete. Of the
+baselines, 7 of 12 runs are done; `thin-xfs` on `sqlite-a`, `rocksdb-b` and `thin-integ-raw` on
+`fio-uniform`, and both `thin-integ-xfs` runs are still in the queue. The baselines do not depend
+on our version, so each baseline cell has one run.
+
+## 2026-11-29: v2.4, v2.8 and the thin baselines
+
+### What ran
+
+- **Our daemon, versions, method and host:** as in the
+  [backing comparison](../2026-11-28-v2.4-backings/README.md#2026-11-29-v24-against-v28-on-a-raw-lv):
+  one run per cell with at least 15 minutes of aging, CPU clock fixed at 2.0 GHz, v2.4 as vA.
+- **Stacks:** each has exactly 9 GiB of raw space on one brd RAM disk (`tools/aged-sqlite/ram-lvm.sh`):
+  - `raw-lv`: our daemon on a raw LV, 8 GiB logical. Client XFS on top for the databases.
+  - `thin-xfs`: XFS on an 8 GiB thin LV in a 9 GiB thin pool (64 KiB chunks, zeroing on).
+  - `thin-integ-xfs`: the same, but the thin pool is on dm-integrity (journal mode, crc32c, 4 KiB
+    sectors) on a 9 GiB LV. Its checksums survive a crash, like ours.
+  - `thin-raw`, `thin-integ-raw`: the bare thin LVs, for fio.
+- **WA of a baseline:** the writes of the medium divided by the writes of the client device. The
+  medium is the thin pool's data device, or the LV under dm-integrity, so the WA of `thin-integ`
+  includes dm-integrity's journal.
+- **Baseline runs with fio:** they reached the limit of 40 backing sizes of writes in 5-8 minutes,
+  before 15 minutes of aging. Their throughput was steady.
+- **Order:** the baselines started at 06:47 UTC, after both versions of our daemon.
+
+### Failed and excluded runs
+
+- The first v2.8 `rocksdb-a-zipf` run failed a harness gate and passed on rerun; see the
+  [backing comparison](../2026-11-28-v2.4-backings/README.md#failed-and-excluded-runs).
+- No run was excluded. The 2026-11-28 runs that were missing or excluded are replaced by the new
+  baseline runs.
+
+### Results: one run each
+
+The change in brackets is v2.8 against v2.4. Limits: see
+[the backing comparison](../2026-11-28-v2.4-backings/README.md#limits-of-these-numbers).
+
+| Benchmark | Stack | ops/s | Write p50 / p99 / p99.9 µs | WA | Daemon CPU/op µs | Pressure steps /1k | Ckpt / freed seg |
+|---|---|---:|---|---:|---:|---:|---:|
+| sqlite-a | ours, raw LV (v2.4) | 9,577 | 93 / 535 / 10,009 | 3.12 | 43.9 | 0.0 | 1.40 |
+|  | ours, raw LV (v2.8) | 11,106 (+16%) | 75 / 452 / 9,669 | 2.85 | 32.8 | 0.0 | 0.33 |
+| sqlite-b | ours, raw LV (v2.4) | 24,327 | 196 / 910 / 8,711 | 4.60 | 6.8 | 0.0 | 1.66 |
+|  | ours, raw LV (v2.8) | 25,282 (+4%) | 160 / 898 / 9,153 | 5.23 | 5.8 | 0.0 | 1.15 |
+|  | baseline: XFS on LVM thin | 31,711 | 80 / 177 / 4,256 | 1.00 | – | – | – |
+| sqlite-a-zipf | ours, raw LV (v2.4) | 9,728 | 93 / 530 / 8,747 | 2.88 | 42.1 | 0.0 | 1.42 |
+|  | ours, raw LV (v2.8) | 11,242 (+16%) | 76 / 454 / 8,442 | 2.56 | 30.5 | 0.0 | 0.32 |
+|  | baseline: XFS on LVM thin | 15,013 | 54 / 112 / 3,600 | 1.00 | – | – | – |
+| rocksdb-a | ours, raw LV (v2.4) | 6,912 | 193 / 308 / 9,831 | 1.35 | 59.9 | 0.0 | 0.91 |
+|  | ours, raw LV (v2.8) | 8,172 (+18%) | 156 / 274 / 8,307 | 1.40 | 41.8 | 0.0 | 0.41 |
+|  | baseline: XFS on LVM thin | 9,594 | 127 / 242 / 2,660 | 1.10 | – | – | – |
+| rocksdb-b | ours, raw LV (v2.4) | 25,737 | 205 / 805 / 9,766 | 1.68 | 7.3 | 0.0 | 1.29 |
+|  | ours, raw LV (v2.8) | 27,770 (+8%) | 164 / 744 / 8,294 | 1.68 | 5.4 | 0.0 | 1.02 |
+| rocksdb-a-zipf | ours, raw LV (v2.4) | 7,545 | 184 / 283 / 8,064 | 1.43 | 55.1 | 0.0 | 0.91 |
+|  | ours, raw LV (v2.8) | 8,831 (+17%) | 150 / 248 / 6,506 | 1.44 | 38.3 | 0.0 | 0.43 |
+|  | baseline: XFS on LVM thin | 10,416 | 118 / 237 / 1,778 | 1.12 | – | – | – |
+| fio-uniform-90 | ours, raw LV (v2.4) | 58,062 | 82 / 11,207 / 15,008 | 6.88 | 25.9 | 0.0 | 1.39 |
+|  | ours, raw LV (v2.8) | 63,865 (+10%) | 152 / 12,321 / 17,302 | 6.17 | 21.7 | 0.0 | 1.25 |
+| fio-uniform-95 | ours, raw LV (v2.4) | 48,970 | 80 / 1,214 / 115,868 | 7.34 | 26.9 | 40.3 | 1.34 |
+|  | ours, raw LV (v2.8) | 44,567 (-9%) | 178 / 16,187 / 18,743 | 8.53 | 30.0 | 1.4 | 1.48 |
+|  | baseline: LVM thin LV | 282,058 | 117 / 187 / 240 | 1.00 | – | – | – |
+|  | baseline: LVM thin LV on dm-integrity | 193,433 | 140 / 586 / 4,260 | 2.71 | – | – | – |
+| fio-uniform | ours, raw LV (v2.4) | 34,336 | 80 / 831 / 153,092 | 10.98 | 38.9 | 61.5 | 1.42 |
+|  | ours, raw LV (v2.8) | 32,552 (-5%) | 110 / 19,136 / 92,799 | 11.93 | 41.5 | 22.0 | 1.40 |
+|  | baseline: LVM thin LV | 282,196 | 117 / 190 / 238 | 1.00 | – | – | – |
+
+### What the numbers show
+
+1. **v2.8 closes part of the gap to plain thin on the databases.** On `rocksdb-a`, v2.4 has 28%
+   less throughput than `thin-xfs`, and v2.8 has 15% less. On `sqlite-b`, v2.8 has 20% less.
+   On `sqlite-a-zipf`, v2.8 has 25% less.
+2. **Our tail latency is still longer than thin's.** On the databases, our write p99.9 is 2-4 times
+   that of `thin-xfs`, and our write p99 is 1-5 times.
+3. **On fio we are 6-9 times slower than plain thin** and 4.3 times slower than thin on
+   dm-integrity at 95% fill. dm-integrity has a WA of 2.7 there, and ours is 8.5.
+4. **v2.4 against v2.8:** see
+   [the backing comparison](../2026-11-28-v2.4-backings/README.md#what-changed-from-v24-to-v28).
+
+## 2026-11-28: v2.5 against thin (superseded)
+
+These runs used 3 short repeats and a CPU clock that was not pinned. Use the 2026-11-29 numbers.
+
+The results were provisional: 4 of 27 runs were missing or excluded (see below). This run's `report.html`
+is in Git history: `git show 6603698:docs/results/2026-11-28-v2.5-vs-thin/report.html`.
+
+### What ran
 
 - **Our daemon:** the `v2.5` tag (`15cf817`), a frame-pointer build (Cargo `profiling` profile), built
   at 09:42 UTC, sha256 `719b88c6…`. The same binary served every `raw-lv` run. The run summaries
@@ -22,7 +106,7 @@ Open `report.html` for the tables, the charts and how each run evolves. The resu
   writes divided by client device writes. For the thin stacks the medium is the thin pool's data
   device, or the LV under dm-integrity, so their WA includes dm-integrity's journal.
 
-## Missing and excluded runs
+### Missing and excluded runs
 
 - **Failed, harness bug:** `thin-xfs__sqlite-a__r2` and `thin-integ-xfs__rocksdb-a__r2`. Baseline
   preflight opened a root-owned device and failed with EACCES. Fixed in `9dedc2b`; not rerun yet.
@@ -34,7 +118,7 @@ Open `report.html` for the tables, the charts and how each run evolves. The resu
   Their data is in `runs-excluded/`. `report.html` leaves them out of the medians and lists them as
   NOT RUN.
 
-## Results (median of the remaining repeats)
+### Results (median of the remaining repeats)
 
 | Benchmark | Stack | n | ops/s | WA | Write p50 / p99 / p99.9 µs | Daemon CPU/op |
 |---|---|---:|---:|---:|---|---:|
@@ -48,7 +132,7 @@ Open `report.html` for the tables, the charts and how each run evolves. The resu
 | | bare thin LV | 2 | 291,653 | 1.00 | 114 / 182 / 234 | — |
 | | thin on dm-integrity | 3 | 192,424 | 2.75 | 140 / 558 / 4,202 | — |
 
-## What the numbers show
+### What the numbers show
 
 1. **Against plain thin, we are 1.4–1.6 times slower on the databases and 8 times slower on fio.**
 2. **Against thin with checksums, the gap is smaller.** RocksDB is close (7,037 against 7,561 ops/s),
@@ -68,7 +152,7 @@ Open `report.html` for the tables, the charts and how each run evolves. The resu
 7. **`release_records` is 22–25% of daemon CPU on the databases (BUG-PERF-1).** This is fixed on
    `main` after v2.5.
 
-## Evidence
+### Evidence
 
 The full evidence is on fw13 at `evidence/aged-sqlite-matrix-1795858963124352499/`, which Git
-ignores. `tools/aged-sqlite/bundle.sh` made this directory from it.
+ignores. `tools/aged-sqlite/bundle.sh` made this directory from it; those files are in Git history at `6603698`.

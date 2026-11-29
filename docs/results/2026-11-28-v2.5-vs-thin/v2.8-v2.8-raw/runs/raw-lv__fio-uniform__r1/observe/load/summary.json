@@ -1,0 +1,87 @@
+{
+  "seconds": 5.196,
+  "threads": [
+    {
+      "tid": 734963,
+      "comm": "msfblkd",
+      "on_cpu": 0.9296,
+      "runqueue": 0.0014,
+      "off_cpu": 0.069,
+      "voluntary_switches_per_second": 115.9,
+      "involuntary_switches_per_second": 448.8
+    },
+    {
+      "tid": 734957,
+      "comm": "msfblkd",
+      "on_cpu": 0.0031,
+      "runqueue": 0.0004,
+      "off_cpu": 0.9966,
+      "voluntary_switches_per_second": 949.1,
+      "involuntary_switches_per_second": 0.0
+    },
+    {
+      "tid": 735015,
+      "comm": "iou-wrk-734963",
+      "on_cpu": 0.0011,
+      "runqueue": 0.0002,
+      "off_cpu": 0.9987,
+      "voluntary_switches_per_second": 99.5,
+      "involuntary_switches_per_second": 0.4
+    },
+    {
+      "tid": 734952,
+      "comm": "msfblkd",
+      "on_cpu": 0.0,
+      "runqueue": 0.0,
+      "off_cpu": 1.0,
+      "voluntary_switches_per_second": 0.0,
+      "involuntary_switches_per_second": 0.0
+    },
+    {
+      "tid": 734955,
+      "comm": "msfblk-cleaner",
+      "on_cpu": 0.0,
+      "runqueue": 0.0,
+      "off_cpu": 1.0,
+      "voluntary_switches_per_second": 0.0,
+      "involuntary_switches_per_second": 0.0
+    },
+    {
+      "tid": 734956,
+      "comm": "iou-wrk-734952",
+      "on_cpu": 0.0,
+      "runqueue": 0.0,
+      "off_cpu": 1.0,
+      "voluntary_switches_per_second": 0.0,
+      "involuntary_switches_per_second": 0.0
+    }
+  ],
+  "devices": {
+    "ublkb13": {
+      "writes_per_second": 12613.8,
+      "write_mib_per_second": 1576.7,
+      "write_await_ms": 4.661,
+      "flushes_per_second": 0.0,
+      "flush_await_ms": null,
+      "utilization": 0.9335,
+      "average_queue": 58.8
+    },
+    "dm-10": {
+      "writes_per_second": 13379.8,
+      "write_mib_per_second": 1588.8,
+      "write_await_ms": 0.015,
+      "flushes_per_second": 0.0,
+      "flush_await_ms": null,
+      "utilization": 0.2021,
+      "average_queue": 0.2
+    }
+  },
+  "pressure": {
+    "cpu_some": 0.023,
+    "cpu_full": 0.0,
+    "io_some": 0.8579,
+    "io_full": 0.8326,
+    "memory_some": 0.0,
+    "memory_full": 0.0
+  }
+}

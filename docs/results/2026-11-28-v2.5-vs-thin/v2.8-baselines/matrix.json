@@ -1,0 +1,32 @@
+{
+  "variants": {
+    "thin-xfs": "baseline: XFS on LVM thin",
+    "thin-raw": "baseline: LVM thin LV",
+    "thin-integ-raw": "baseline: LVM thin LV on dm-integrity"
+  },
+  "benchmarks": {
+    "sqlite-a": "YCSB A on SQLite",
+    "sqlite-b": "YCSB B on SQLite",
+    "sqlite-a-zipf": "YCSB A on SQLite, Zipfian keys",
+    "rocksdb-a": "YCSB A on RocksDB",
+    "rocksdb-b": "YCSB B on RocksDB",
+    "rocksdb-a-zipf": "YCSB A on RocksDB, Zipfian keys",
+    "fio-uniform": "fio 4 KiB random writes, uniform, 100% fill",
+    "fio-uniform-95": "fio 4 KiB random writes, uniform, 95% fill"
+  },
+  "repeats": 1,
+  "order_seed": 20261127,
+  "order": [
+    "thin-xfs__rocksdb-a__r1",
+    "thin-integ-raw__fio-uniform-95__r1",
+    "thin-raw__fio-uniform__r1",
+    "thin-xfs__sqlite-a-zipf__r1",
+    "thin-xfs__rocksdb-a-zipf__r1",
+    "thin-xfs__sqlite-b__r1",
+    "thin-raw__fio-uniform-95__r1",
+    "thin-integ-raw__fio-uniform__r1",
+    "thin-xfs__rocksdb-b__r1",
+    "thin-xfs__sqlite-a__r1"
+  ],
+  "daemon": null
+}
