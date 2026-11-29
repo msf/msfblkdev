@@ -7,7 +7,11 @@
 //! hyperfine --prepare 'rm -f B && write_path_bench format B 4096 6144' \
 //!     'write_path_bench write B 262144 64 1'
 //! ```
-use msfblk::{format, open_live};
+//!
+//! An optional sixth argument sets the write buffer in KiB (the library default writes through,
+//! the daemon uses 4096). With `WRITE_PATH_STATS=1` the run prints its log, mapping and release
+//! statistics to stderr before close.
+use msfblk::{VolumeOpenOptions, format, open_live_with_options};
 use std::{env, fs::OpenOptions, io, os::unix::fs::OpenOptionsExt, path::Path};
 
 const MIB: u64 = 1 << 20;
@@ -19,15 +23,27 @@ fn main() -> io::Result<()> {
         [command, path, logical_mib, raw_mib] if command == "format" => {
             prepare(Path::new(path), number(logical_mib)?, number(raw_mib)?)
         }
-        [command, path, writes, flush_every, seed] if command == "write" => write(
-            Path::new(path),
-            number(writes)?,
-            number(flush_every)?,
-            number(seed)?,
-        ),
+        [command, path, writes, flush_every, seed, rest @ ..]
+            if command == "write" && rest.len() <= 1 =>
+        {
+            let options = match rest {
+                [buffer_kib] => VolumeOpenOptions {
+                    write_buffer_bytes: number(buffer_kib)? * 1024,
+                    ..VolumeOpenOptions::default()
+                },
+                _ => VolumeOpenOptions::default(),
+            };
+            write(
+                Path::new(path),
+                options,
+                number(writes)?,
+                number(flush_every)?,
+                number(seed)?,
+            )
+        }
         _ => Err(io::Error::other(
             "usage: write_path_bench format <backing> <logical-mib> <raw-mib> | \
-             write <backing> <writes> <flush-every> <seed>",
+             write <backing> <writes> <flush-every> <seed> [<buffer-kib>]",
         )),
     }
 }
@@ -47,11 +63,17 @@ fn prepare(path: &Path, logical_mib: u64, raw_mib: u64) -> io::Result<()> {
     format(path, logical_mib * MIB)
 }
 
-fn write(path: &Path, writes: u64, flush_every: u64, seed: u64) -> io::Result<()> {
+fn write(
+    path: &Path,
+    options: VolumeOpenOptions,
+    writes: u64,
+    flush_every: u64,
+    seed: u64,
+) -> io::Result<()> {
     if flush_every == 0 {
         return Err(io::Error::other("flush-every must be positive"));
     }
-    let mut volume = open_live(path)?;
+    let mut volume = open_live_with_options(path, options)?;
     let blocks = u64::from(volume.volume_blocks());
     let mut state = seed | 1;
     let mut data = [0_u8; BLOCK_BYTES];
@@ -65,6 +87,11 @@ fn write(path: &Path, writes: u64, flush_every: u64, seed: u64) -> io::Result<()
         }
     }
     volume.flush()?;
+    if env::var_os("WRITE_PATH_STATS").is_some() {
+        eprintln!("{}", volume.log_writes().summary());
+        eprintln!("{}", volume.mapping_stats().summary());
+        eprintln!("{}", volume.release_stats().summary());
+    }
     volume.close()
 }
 

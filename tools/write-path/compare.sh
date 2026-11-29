@@ -18,6 +18,8 @@ readonly RAW_MIB="${RAW_MIB:-6144}"
 readonly WRITES="${WRITES:-262144}"
 readonly FLUSH_EVERY="${FLUSH_EVERY:-64}"
 readonly SEED="${SEED:-1}"
+# Write buffer in KiB; empty keeps the library default (write-through).
+readonly BUFFER_KIB="${BUFFER_KIB:-}"
 readonly OUT="${ROOT}/evidence/write-path-$(date +%s%N)"
 readonly SCRATCH="$(mktemp -d /tmp/write-path.XXXXXX)"
 trap 'rm -rf -- "${SCRATCH}"' EXIT
@@ -42,7 +44,7 @@ for rev in "$@"; do
   binary="${build}/target/release/examples/write_path_bench"
   backing="${SCRATCH}/${short}.img"
   commands+=(--prepare "rm -f ${backing} && ${binary} format ${backing} ${LOGICAL_MIB} ${RAW_MIB}"
-             "taskset -c ${CPUS} ${binary} write ${backing} ${WRITES} ${FLUSH_EVERY} ${SEED}")
+             "taskset -c ${CPUS} ${binary} write ${backing} ${WRITES} ${FLUSH_EVERY} ${SEED} ${BUFFER_KIB}")
   names+=(--command-name "${rev} (${short})")
   printf '%s %s %s\n' "${rev}" "${commit}" "$(sha256sum "${binary}" | cut -d' ' -f1)" >> "${OUT}/revisions.txt"
 done
@@ -56,7 +58,7 @@ done
   echo "pinned cpus: ${CPUS}"
   echo "loadavg: $(cat /proc/loadavg)"
   echo "backing: tmpfs $(findmnt -no SOURCE,FSTYPE --target "${SCRATCH}")"
-  echo "workload: logical ${LOGICAL_MIB} MiB, raw ${RAW_MIB} MiB, ${WRITES} random 4 KiB writes, flush every ${FLUSH_EVERY}, seed ${SEED}"
+  echo "workload: logical ${LOGICAL_MIB} MiB, raw ${RAW_MIB} MiB, ${WRITES} random 4 KiB writes, flush every ${FLUSH_EVERY}, seed ${SEED}, buffer ${BUFFER_KIB:-default} KiB"
 } > "${OUT}/environment.txt"
 cat "${OUT}/environment.txt"
 
