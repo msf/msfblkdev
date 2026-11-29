@@ -274,15 +274,20 @@ pub(crate) struct PayloadChecksum(u32);
 ### Mapping cache: struct of arrays
 
 Format 4 keeps an array of slots. Each slot holds the entries of one page, its page ID and two
-flags. Format 5 keeps one array per field:
+flags. Format 5 keeps one array per field. The entries of one page stay together, because a
+lookup and a snapshot read the two arrays of the same page:
 
 ```rust
+pub(super) struct MappingEntries {
+    pub(super) physical_addr: [u32; ENTRIES_PER_PAGE],                // 2024 B
+    pub(super) payload_checksum: [PayloadChecksum; ENTRIES_PER_PAGE], // 2024 B
+}
+
 pub(super) struct MappingCache {
-    physical_addr: Box<[[u32; ENTRIES_PER_PAGE]]>,                // capacity × 2024 B
-    payload_checksum: Box<[[PayloadChecksum; ENTRIES_PER_PAGE]]>, // capacity × 2024 B
-    page_id: Box<[u32]>,                                          // capacity × 4 B
-    dirty: Box<[u64]>,                                            // one bit per slot
-    prefetched: Box<[u64]>,                                       // one bit per slot
+    entries: Box<[MappingEntries]>, // capacity × 4048 B
+    page_ids: Box<[u32]>,           // capacity × 4 B
+    dirty: SlotFlags,               // one bit per slot
+    prefetched: SlotFlags,          // one bit per slot
     // lookup, CLOCK reference bits and dirty_order are unchanged
 }
 ```
@@ -294,8 +299,8 @@ pub(super) struct MappingCache {
 | Total | 4040 B | 4052.25 B |
 | Bytes per LBA | 12.02 | 8.01 |
 
-Eviction and the dirty-page walk read the bitmaps and `page_id`, not the 4 KiB entry arrays. The
-cache size calculation adds the bytes of each array per slot.
+Eviction and the dirty-page walk read the bitmaps and the page IDs, not the 4 KiB entries. The
+cache size calculation counts 4052 bytes per slot, and the flag bitmaps with the CLOCK bits.
 
 ### Data record
 
@@ -309,6 +314,11 @@ pub(crate) struct DataRecord {
 
 The size stays 4088 bytes. The write path keeps four records in flight, each with 508 `iovec`
 entries (format 4: 339).
+
+On a block device, the engine cuts each write into requests within the queue limits, and all
+requests of one record must fit one 64-entry ring. A 508-block record needs up to 66 requests of
+16 blocks, so the smallest request the engine cuts grows from 16 to 32 blocks (128 KiB). A device
+with a smaller request limit gets 128 KiB requests, which the kernel splits.
 
 ### Cleaner window
 
