@@ -2471,14 +2471,16 @@ mod tests {
                 .is_err()
             );
         }
-        let backing = TemporaryBacking::formatted(673)?;
+        // Three mapping pages of 506 entries, the last holding one.
+        let backing = TemporaryBacking::formatted(2 * 506 + 1)?;
         let mut volume = msfblk::open_live_with_options(&backing.0, config.volume_open_options())?;
         let initial = volume.mapping_stats();
         assert_eq!(initial.cache.sizing.requested_bytes, 13000);
         assert_eq!(initial.cache.sizing.capacity, 3);
         let mut write = descriptor(
             UBLK_IO_OP_WRITE,
-            335 * SECTORS_PER_BLOCK,
+            // LBAs 505..508: the last entry of page 0 and the first two of page 1.
+            505 * SECTORS_PER_BLOCK,
             3 * SECTORS_PER_BLOCK as u32,
         );
         write.op_flags |= UBLK_IO_F_FUA;

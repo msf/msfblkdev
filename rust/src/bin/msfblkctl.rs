@@ -790,7 +790,7 @@ mod tests {
         };
         VolumeView {
             volume_id: 0x3f9a_1c07_5e2b_40d1,
-            format_version: 4,
+            format_version: 5,
             backing: BackingInfo {
                 kind: BackingKind::RegularFile,
                 bytes: 185 << 20,
