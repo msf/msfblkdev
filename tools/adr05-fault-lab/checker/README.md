@@ -1,6 +1,6 @@
-# Read both format-4 checkpoint graphs
+# Read both format-5 checkpoint graphs
 
-Authored by LLM. `check.py` audits an **offline, immutable copy** of a small format-4 backing image. It doesn't load the engine or open a device. It reads each descriptor, follows its segment table and mapping indexes, and walks records from both append heads in global LSN order. It checks the metadata framing and checksums, then verifies the final mapped payloads using the volume ID, LBA and physical address. A newer root must not expose a segment as free if the older graph still needs it.
+Authored by LLM. `check.py` audits an **offline, immutable copy** of a small format-5 backing image. It doesn't load the engine or open a device. It reads each descriptor, follows its segment table and mapping indexes, and walks records from both append heads in global LSN order. It checks the metadata framing and checksums, then verifies the final mapped payloads using the volume ID, LBA and physical address. A newer root must not expose a segment as free if the older graph still needs it.
 
 Use Python 3.8+ and the system XXH3 library (`libxxhash0` on Debian). If Python can't locate the library, set `XXHASH_LIB` to its full path. Run on the actual image, not its gzip archive:
 

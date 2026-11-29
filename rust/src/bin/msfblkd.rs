@@ -45,8 +45,9 @@ const DEFAULT_MAX_REQUEST_BYTES: u32 = 131_072;
 const DEFAULT_INFLIGHT_MEMORY_BYTES: u64 = 4 * 1024 * 1024;
 // The engine caps the write-back buffer at 16 MiB (a release writes and fsyncs the whole buffer).
 const MAX_WRITE_BUFFER_BYTES: u64 = 16 * 1024 * 1024;
-// Bound request buffers to the decoder's 338-payload limit. The paged engine may
-// split one request across mapping-page groups before releasing its data records.
+// Bound request buffers to 338 blocks, format 4's payload limit, which is below format 5's
+// 507-payload records (ADR-12). The paged engine may split one request across mapping-page
+// groups before releasing its data records.
 const MAX_REQUEST_BLOCKS: u32 = 338;
 const MIN_QUEUE_DEPTH: u16 = 1;
 // ublk_cmd.h caps queue depth at 4096 (UBLK_MAX_QUEUE_DEPTH).
@@ -2470,14 +2471,16 @@ mod tests {
                 .is_err()
             );
         }
-        let backing = TemporaryBacking::formatted(673)?;
+        // Three mapping pages of 506 entries, the last holding one.
+        let backing = TemporaryBacking::formatted(2 * 506 + 1)?;
         let mut volume = msfblk::open_live_with_options(&backing.0, config.volume_open_options())?;
         let initial = volume.mapping_stats();
         assert_eq!(initial.cache.sizing.requested_bytes, 13000);
         assert_eq!(initial.cache.sizing.capacity, 3);
         let mut write = descriptor(
             UBLK_IO_OP_WRITE,
-            335 * SECTORS_PER_BLOCK,
+            // LBAs 505..508: the last entry of page 0 and the first two of page 1.
+            505 * SECTORS_PER_BLOCK,
             3 * SECTORS_PER_BLOCK as u32,
         );
         write.op_flags |= UBLK_IO_F_FUA;

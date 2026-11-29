@@ -3,7 +3,8 @@ use super::*;
 #[test]
 fn public_cache_configuration_reports_requested_and_effective_capacity() -> io::Result<()> {
     let backing = TemporaryBacking::new()?;
-    let logical_blocks = 673_u32;
+    // Three mapping pages, the last holding one entry.
+    let logical_blocks = 2 * PAGE + 1;
     format_segments(&backing, logical_blocks, 8, TINY_SEGMENT_BLOCKS)?;
     // Without an explicit budget the cache takes the remaining heap, capped at three pages.
     for (budget, capacity, hits, misses) in
@@ -27,13 +28,13 @@ fn public_cache_configuration_reports_requested_and_effective_capacity() -> io::
         assert_eq!(initial.cache.sizing.capacity, capacity);
         // Three snapshot pointers, one direct-page pointer and one dirty flag.
         assert_eq!(initial.index_bytes, 3 * 4 + 4 + 1);
-        assert!(initial.cache.sizing.allocated_bytes >= capacity * 4032);
+        assert!(initial.cache.sizing.allocated_bytes >= capacity * 4048);
         assert_eq!(initial.cache.counters.foreground.hit_rate(), None);
         let budget_report = volume.heap_budget();
         assert!(budget_report.allocated_bytes() <= budget_report.total_bytes);
         assert_eq!(budget_report.total_bytes, MINIMUM_HEAP_BYTES);
         let mut bytes = [0xff; BLOCK_SIZE];
-        for lba in [0, 0, 336, 672, 0] {
+        for lba in [0, 0, PAGE, 2 * PAGE, 0] {
             volume.read_block(lba, &mut bytes)?;
             assert_eq!(bytes, [0; BLOCK_SIZE]);
         }
@@ -149,7 +150,7 @@ fn open_reconstructs_empty_volume_and_requires_matching_roots() -> io::Result<()
         mapping_arrays(&volume)?
             .1
             .iter()
-            .all(|checksum| *checksum == 0)
+            .all(|checksum| *checksum == crate::PayloadChecksum::ZERO)
     );
     assert_eq!(last_lsn(&volume), FORMAT_LSN);
     assert_eq!(volume.log.checkpoint_lsn(), FORMAT_LSN);
@@ -170,7 +171,7 @@ fn open_reconstructs_empty_volume_and_requires_matching_roots() -> io::Result<()
     green[5] = CheckpointSlot::Green as u8;
     green[8] ^= 1;
     green[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
-    let checksum = xxh3_64(green);
+    let checksum = xxh3_64(&green[..DESCRIPTOR_CHECKSUM_OFFSET]) as u32;
     green[DESCRIPTOR_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
     file.write_all_at(green, 0)?;
     assert_eq!(
@@ -216,23 +217,23 @@ fn format_writes_valid_empty_checkpoint_roots() -> io::Result<()> {
         assert_eq!(read_u32(descriptor, 20), volume_blocks);
         assert_eq!(read_u64(descriptor, 24), backing_blocks);
         assert_eq!(read_u64(descriptor, 32), FORMAT_LSN);
-        assert!(descriptor[40..48].iter().all(|byte| *byte == 0));
-        assert_eq!(read_u32(descriptor, 48), blocks_per_segment);
-        assert_eq!(read_u32(descriptor, 52), 2);
-        assert_eq!(read_u32(descriptor, 56), 0);
-        assert!(descriptor[60..348].iter().all(|byte| *byte == 0));
-        assert_eq!(read_u32(descriptor, 348), 1);
-        assert_eq!(read_u32(descriptor, 352), 2);
+        assert_eq!(read_u32(descriptor, 40), blocks_per_segment);
+        assert_eq!(read_u32(descriptor, 44), 2);
+        assert_eq!(read_u32(descriptor, 48), 0);
+        assert!(descriptor[52..344].iter().all(|byte| *byte == 0));
+        assert_eq!(read_u32(descriptor, 344), 1);
+        assert_eq!(read_u32(descriptor, 348), 2);
         assert!(
-            descriptor[356..DESCRIPTOR_CHECKSUM_OFFSET]
+            descriptor[352..DESCRIPTOR_CHECKSUM_OFFSET]
                 .iter()
                 .all(|byte| *byte == 0)
         );
 
-        let expected_checksum = read_u64(descriptor, DESCRIPTOR_CHECKSUM_OFFSET);
-        let mut checksummed = descriptor.to_vec();
-        checksummed[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
-        assert_eq!(xxh3_64(&checksummed), expected_checksum);
+        let expected_checksum = read_u32(descriptor, DESCRIPTOR_CHECKSUM_OFFSET);
+        assert_eq!(
+            xxh3_64(&descriptor[..DESCRIPTOR_CHECKSUM_OFFSET]) as u32,
+            expected_checksum
+        );
     }
 
     // Format writes only the table page; stale bytes stay until open sanitizes both heads.
@@ -259,7 +260,7 @@ fn format_writes_valid_empty_checkpoint_roots() -> io::Result<()> {
     for descriptor in descriptors.as_chunks_mut::<BLOCK_SIZE>().0 {
         descriptor[6] = 1;
         descriptor[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
-        let checksum = xxh3_64(descriptor);
+        let checksum = xxh3_64(&descriptor[..DESCRIPTOR_CHECKSUM_OFFSET]) as u32;
         descriptor[DESCRIPTOR_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
     }
     OpenOptions::new()
@@ -274,16 +275,23 @@ fn format_writes_valid_empty_checkpoint_roots() -> io::Result<()> {
 }
 
 #[test]
-fn format_three_images_are_rejected_without_modification() -> io::Result<()> {
+fn format_three_and_four_images_are_rejected_without_modification() -> io::Result<()> {
+    for version in [3, 4] {
+        reject_earlier_format_without_modification(version)?;
+    }
+    Ok(())
+}
+
+fn reject_earlier_format_without_modification(version: u8) -> io::Result<()> {
     // A captured format-3 descriptor pair from v1.2.3 (green slot, then blue), sealed with the
-    // inherited full-block checksum. Only the version byte and layout differ from format 4.
+    // 64-bit full-block checksum that formats 3 and 4 use. The version byte alone must reject it.
     let backing = TemporaryBacking::new()?;
     backing.create_sized(64 * BLOCK_SIZE as u64)?;
     let file = OpenOptions::new().write(true).open(&backing.0)?;
     for slot in 0..2_u8 {
         let mut descriptor = [0; BLOCK_SIZE];
         descriptor[..4].copy_from_slice(b"VBLC");
-        descriptor[4] = 3;
+        descriptor[4] = version;
         descriptor[5] = slot;
         descriptor[8..16].copy_from_slice(&19_u64.to_le_bytes());
         descriptor[16..20].copy_from_slice(&4096_u32.to_le_bytes());
@@ -291,9 +299,8 @@ fn format_three_images_are_rejected_without_modification() -> io::Result<()> {
         descriptor[24..32].copy_from_slice(&64_u64.to_le_bytes());
         descriptor[40..44].copy_from_slice(&3_u32.to_le_bytes());
         descriptor[44..52].copy_from_slice(&xxh3_64(&[0; BLOCK_SIZE]).to_le_bytes());
-        descriptor[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
         let checksum = xxh3_64(&descriptor);
-        descriptor[DESCRIPTOR_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
+        descriptor[BLOCK_SIZE - 8..].copy_from_slice(&checksum.to_le_bytes());
         file.write_all_at(&descriptor, u64::from(slot) * BLOCK_SIZE as u64)?;
     }
     file.sync_all()?;
@@ -336,5 +343,48 @@ fn planned_reserve_matches_what_open_live_reserves_with_default_serve_options() 
             "{logical} on {raw}"
         );
     }
+    Ok(())
+}
+
+/// The largest volume (2^32 - 1 blocks) on a small thin backing: the last LBAs, whose mapping
+/// page ends past u32::MAX, write, discard and recover.
+#[test]
+fn largest_volume_writes_and_discards_its_last_lbas() -> io::Result<()> {
+    let backing = TemporaryBacking::new()?;
+    let layout = format_segments(&backing, u32::MAX, 16, 2048)?;
+    assert_eq!(layout.page_count, 8_488_078);
+    assert_eq!(layout.indirect_pages, 9);
+    let options = VolumeOpenOptions {
+        cache_budget_bytes: Some(
+            crate::CacheSizing::for_capacity(4).unwrap().allocated_bytes as u64,
+        ),
+        ..VolumeOpenOptions::default()
+    };
+    let last = u32::MAX - 1;
+    let mut volume = open_live_with_options(&backing.0, options)?;
+    for lba in [0, last - PAGE, last - 1, last] {
+        volume.write_block(lba, &[lba.to_le_bytes()[0] | 1; BLOCK_SIZE])?;
+    }
+    volume.flush()?;
+    // From inside the second-to-last page through the very last LBA.
+    volume.discard_blocks(last - PAGE, PAGE)?;
+    volume.close()?;
+    let mut reopened = open_live_with_options(&backing.0, options)?;
+    let mut bytes = [0xff; BLOCK_SIZE];
+    for (lba, expected) in [
+        (0, 1),
+        (last - PAGE, 0),
+        (last - 1, 0),
+        (last, last.to_le_bytes()[0] | 1),
+    ] {
+        reopened.read_block(lba, &mut bytes)?;
+        assert_eq!(bytes, [expected; BLOCK_SIZE], "LBA {lba}");
+    }
+    reopened.close()?;
+    // The offline check walks the last mapping page, whose LBA range ends at u32::MAX.
+    let mut findings = Vec::new();
+    let report = crate::check(&backing.0, &mut |finding| findings.push(finding.clone()))?;
+    assert!(findings.is_empty(), "{findings:#?}");
+    assert_eq!(report.errors, 0);
     Ok(())
 }

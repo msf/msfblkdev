@@ -1,4 +1,4 @@
-"""Generate, replay and reduce serialized format-4 client histories on Linux."""
+"""Generate, replay and reduce serialized format-5 client histories on Linux."""
 
 import argparse
 import json
@@ -10,12 +10,14 @@ import signal
 import subprocess
 import time
 
-LBAS = 680
+# Three format-5 mapping pages of 506 LBAs (ADR-12); the last one is partial.
+LBAS = 1020
 INITIAL_BYTES = (2 + 32 * 32) * 4096
 GROWN_BYTES = INITIAL_BYTES + 4 * 32 * 4096
 MAX_EPOCHS = 8
 MAX_OPS = 32
-HOT = (0, 1, 335, 336, 337, 671, 672, 679)
+# LBAs at and around the mapping-page boundaries 506 and 1012, plus both ends.
+HOT = (0, 1, 505, 506, 507, 1011, 1012, 1019)
 
 
 def check_trace(trace):
@@ -31,7 +33,7 @@ def check_trace(trace):
         for op in epoch[:-1]:
             if op in ('f', 'g', 'x'):
                 continue
-            if match := re.fullmatch(r'd([0-9]{1,3})|w([0-9]{1,3}):([0-9]{1,3})', op):
+            if match := re.fullmatch(r'd([0-9]{1,4})|w([0-9]{1,4}):([0-9]{1,3})', op):
                 if int(match[1] or match[2]) < LBAS and (not match[3] or 1 <= int(match[3]) <= 255):
                     continue
             raise ValueError(f'invalid operation: {op!r}')
@@ -177,7 +179,7 @@ def run(binary, root, name, trace, planted_gate=False):
         reduced = reduce_trace(binary, trace, signature, case)
         print(f'{name} detected={signature} reduced_epochs={reduced["epochs"]}', flush=True)
     if planted_gate:
-        if signature != ['logical', 'kill', 336]:
+        if signature != ['logical', 'kill', 506]:
             raise RuntimeError(f'{name}: planted fault missed or detected the wrong violation')
     elif signature:
         return False
@@ -202,7 +204,7 @@ def main():
         if not run(binary, root, 'replay', json.loads(data)):
             raise SystemExit(1)
         return
-    for plant, ops in [('lose-discard', ['x','w336:17','d336','g']), ('misdirect-write', ['f','w336:17','x','g'])]:
+    for plant, ops in [('lose-discard', ['x','w506:17','d506','g']), ('misdirect-write', ['f','w506:17','x','g'])]:
         run(binary, root, plant, dict(profile='small', plant=plant, epochs=[ops+['f','kill']]), planted_gate=True)
     passed = True
     for seed in (19, 701, 20261119):

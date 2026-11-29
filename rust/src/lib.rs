@@ -11,7 +11,7 @@ use xxhash_rust::xxh3::Xxh3;
 mod accounted_io;
 mod backing;
 pub mod clock;
-mod format_v4;
+mod format_v5;
 mod mapping_cache;
 mod wakeup;
 
@@ -21,25 +21,25 @@ pub mod logging;
 use accounted_io::{BackingIo, submit_exact};
 pub use backing::BackingKind;
 pub use clock::{Clock, ManualClock, MonotonicClock};
-pub use format_v4::HeadId;
-pub use format_v4::budget::{
+pub use format_v5::HeadId;
+pub use format_v5::budget::{
     DEFAULT_HEAP_PROPORTION_PPM, HeapBudget, HeapBudgetOptions, MINIMUM_HEAP_BYTES,
 };
-pub use format_v4::check::{CheckReport, Finding, Severity, check};
-pub use format_v4::descriptor::CheckpointSlot;
-pub use format_v4::format_plan::{DEFAULT_FORMAT_WRITE_BUFFER_BYTES, FormatPlan, plan_format};
-pub use format_v4::log::LogWrites;
-pub use format_v4::metrics::{MappingIo, MappingStats, SpaceUsage};
-pub use format_v4::readonly::{
+pub use format_v5::check::{CheckReport, Finding, Severity, check};
+pub use format_v5::descriptor::CheckpointSlot;
+pub use format_v5::format_plan::{DEFAULT_FORMAT_WRITE_BUFFER_BYTES, FormatPlan, plan_format};
+pub use format_v5::log::LogWrites;
+pub use format_v5::metrics::{MappingIo, MappingStats, SpaceUsage};
+pub use format_v5::readonly::{
     BackingInfo, LogTotals, RootStatus, SegmentView, TailSummary, VolumeView, open_readonly,
 };
-pub use format_v4::reclaim::ReclaimStats;
-pub use format_v4::reclaim::scheduler::{DEFAULT_IDLE_WAIT, DEFAULT_MAXIMUM_INTERVAL, Scheduler};
-pub use format_v4::reclaim::select::SelectionMode;
-pub use format_v4::segment_table::SegmentState;
-pub use format_v4::storage::FormatOptions;
-pub use format_v4::volume::Volume;
-pub use format_v4::volume::reclaim::{BackingDiscard, MaintenanceStep};
+pub use format_v5::reclaim::ReclaimStats;
+pub use format_v5::reclaim::scheduler::{DEFAULT_IDLE_WAIT, DEFAULT_MAXIMUM_INTERVAL, Scheduler};
+pub use format_v5::reclaim::select::SelectionMode;
+pub use format_v5::segment_table::SegmentState;
+pub use format_v5::storage::FormatOptions;
+pub use format_v5::volume::Volume;
+pub use format_v5::volume::reclaim::{BackingDiscard, MaintenanceStep};
 pub use mapping_cache::sizing::Sizing as CacheSizing;
 pub use mapping_cache::{Counters as CacheCounters, Lookups, Snapshot as CacheSnapshot};
 
@@ -50,9 +50,11 @@ const DESCRIPTOR_WRITE_COMPLETE_FAILPOINT: &str = "descriptor-write-complete";
 const DESCRIPTOR_FSYNC_COMPLETE_FAILPOINT: &str = "descriptor-fsync-complete";
 
 const BLOCK_SIZE: usize = 4096;
-const MAX_VOLUME_BLOCKS: u64 = 1 << 31;
+/// The largest volume: `volume_blocks` is a u32, so 2^32 - 1 blocks, 16 TiB minus 4 KiB (ADR-12).
+const MAX_VOLUME_BLOCKS: u64 = u32::MAX as u64;
 const MAX_BACKING_BLOCKS: u64 = u32::MAX as u64 + 1;
-const MAXIMUM_RECORD_BLOCKS: u64 = 339;
+/// The largest data record: 507 payloads, then the footer that names them (ADR-12).
+const MAXIMUM_RECORD_BLOCKS: u64 = 508;
 const MAXIMUM_PAYLOAD_BLOCKS: usize = MAXIMUM_RECORD_BLOCKS as usize - 1;
 // Library default: a one-block window makes every write its own record (write-through).
 // The ublk daemon opts into a larger write-back buffer through VolumeOpenOptions.
@@ -169,7 +171,7 @@ pub struct ReleaseStats {
     pub pressure_releases: u64,
     /// Releases that submitted their records in groups instead of one at a time.
     pub grouped_releases: u64,
-    /// Payloads-per-record histogram: [1], [2], [3-8], [9-32], [33-128], [129-337], [338].
+    /// Payloads-per-record histogram: [1], [2], [3-8], [9-32], [33-128], [129-506], [507].
     pub payload_histogram: [u64; 7],
 }
 
@@ -185,7 +187,7 @@ impl ReleaseStats {
             3..=8 => 2,
             9..=32 => 3,
             33..=128 => 4,
-            129..=337 => 5,
+            129..MAXIMUM_PAYLOAD_BLOCKS => 5,
             _ => 6,
         };
         self.payload_histogram[bucket] += 1;
@@ -432,12 +434,45 @@ fn random_volume_id() -> io::Result<u64> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-fn payload_checksum(volume_id: u64, lba: u32, physical_block: u32, payload: &[u8]) -> u64 {
+/// The checksum of one payload block in format 5: the low 32 bits of
+/// XXH3-64(seed = volume_id, LE(lba) ‖ LE(physical_block) ‖ payload) (ADR-12).
+///
+/// LBAs, physical blocks and payload checksums are all 32 bits wide; this type keeps them apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct PayloadChecksum(u32);
+
+impl PayloadChecksum {
+    /// The checksum of every unmapped entry. A mapped payload can also have this value.
+    const ZERO: Self = Self(0);
+    const BYTES: usize = size_of::<u32>();
+
+    const fn to_le_bytes(self) -> [u8; Self::BYTES] {
+        self.0.to_le_bytes()
+    }
+
+    fn read(bytes: &[u8], offset: usize) -> Self {
+        Self(read_u32(bytes, offset))
+    }
+}
+
+impl std::fmt::LowerHex for PayloadChecksum {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::LowerHex::fmt(&self.0, formatter)
+    }
+}
+
+fn payload_checksum(
+    volume_id: u64,
+    lba: u32,
+    physical_block: u32,
+    payload: &[u8],
+) -> PayloadChecksum {
     let mut hasher = Xxh3::with_seed(volume_id);
     hasher.update(&lba.to_le_bytes());
     hasher.update(&physical_block.to_le_bytes());
     hasher.update(payload);
-    hasher.digest()
+    // Truncation keeps the low 32 bits on purpose.
+    PayloadChecksum(hasher.digest() as u32)
 }
 
 fn read_block_exact(
@@ -646,7 +681,7 @@ fn wait_exact_with(
     }
 }
 
-/// Opens a format-4 volume to serve requests, with the default replay bound, heap budget and
+/// Opens a format-5 volume to serve requests, with the default replay bound, heap budget and
 /// cache share.
 ///
 /// The volume owns the backing until it is dropped: a regular file is locked with
@@ -657,13 +692,13 @@ pub fn open_live(backing_path: impl AsRef<Path>) -> io::Result<Volume> {
     open_live_with_options(backing_path, VolumeOpenOptions::default())
 }
 
-/// Opens a format-4 volume to serve requests with the supplied replay, buffer, cache and heap
+/// Opens a format-5 volume to serve requests with the supplied replay, buffer, cache and heap
 /// configuration. Ownership is as for [`open_live`].
 pub fn open_live_with_options(
     backing_path: impl AsRef<Path>,
     options: VolumeOpenOptions,
 ) -> io::Result<Volume> {
-    format_v4::volume::open(backing_path.as_ref(), options, None)
+    format_v5::volume::open(backing_path.as_ref(), options, None)
 }
 
 /// Opens a formatted volume to serve requests and accounts its engine-submitted backing I/O.
@@ -676,12 +711,12 @@ pub fn open_live_with_accounting(
     options: VolumeOpenOptions,
     accounting: io_accounting::Writer,
 ) -> io::Result<Volume> {
-    format_v4::volume::open(backing_path.as_ref(), options, Some(accounting))
+    format_v5::volume::open(backing_path.as_ref(), options, Some(accounting))
 }
 
 /// Formats an existing backing using its actual length, targeting 100% logical fill.
 pub fn format(backing_path: impl AsRef<Path>, volume_bytes: u64) -> io::Result<()> {
-    format_v4::storage::format(
+    format_v5::storage::format(
         backing_path.as_ref(),
         volume_bytes,
         FormatOptions::default(),
@@ -689,13 +724,13 @@ pub fn format(backing_path: impl AsRef<Path>, volume_bytes: u64) -> io::Result<(
     )
 }
 
-/// Formats a format-4 volume with explicit format-time options.
+/// Formats a format-5 volume with explicit format-time options.
 pub fn format_with_options(
     backing_path: impl AsRef<Path>,
     volume_bytes: u64,
     options: FormatOptions,
 ) -> io::Result<()> {
-    format_v4::storage::format(backing_path.as_ref(), volume_bytes, options, None)
+    format_v5::storage::format(backing_path.as_ref(), volume_bytes, options, None)
 }
 
 /// Formats a volume and accounts its engine-submitted backing I/O.
@@ -721,7 +756,7 @@ pub fn format_with_options_and_accounting(
     options: FormatOptions,
     accounting: io_accounting::Writer,
 ) -> io::Result<()> {
-    format_v4::storage::format(
+    format_v5::storage::format(
         backing_path.as_ref(),
         volume_bytes,
         options,

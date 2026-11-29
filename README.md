@@ -4,7 +4,7 @@ A Linux-only log-structured block device experiment. Rust is authoritative and i
 
 ## Current status
 
-The latest stable release is [**v2.0**](https://github.com/msf/msfblkdev/releases/tag/v2.0) (`031d778`). It uses on-disk format 4 and reclaims overwritten blocks. It cannot open format-3 images from v1.2.3, and there is no in-place migration. `main` is at v2.8 and is not released yet. Since v2.0 it adds `BLKDISCARD` for block-device backing, the ADR-05 engine fixes, and faster cleaning with write throttling.
+The latest stable release is [**v2.0**](https://github.com/msf/msfblkdev/releases/tag/v2.0) (`031d778`). It uses on-disk format 4 and reclaims overwritten blocks. It cannot open format-3 images from v1.2.3, and there is no in-place migration. `main` is at v3.0 and is not released yet. v2.1 to v2.8 added `BLKDISCARD` for block-device backing, the ADR-05 engine fixes, and faster cleaning with write throttling. v3.0 changes the on-disk format to version 5 ([ADR-12](ADR-12-FORMAT-5-32-BIT-CHECKSUMS-AND-16-TIB.md)): 32-bit checksums, 507 payloads per data record, 506 entries per mapping page and volumes up to 16 TiB. v3.0 reads format 5 only: it cannot open format-4 images from v2.x, and there is no migration.
 
 The table shows how much of each ADR is in the code. The percentages are estimates. They compare each ADR's done deliverables with its open ones. Dropped items and items that a later ADR replaced are not counted. **Open** means planned work. **Dropped** means we accept that the item will not be done. **Deferred** means planned for later and not counted. Some ADR files still describe dropped items as planned; this table takes precedence.
 
@@ -18,9 +18,10 @@ The table shows how much of each ADR is in the code. The percentages are estimat
 | [06](ADR-06-FILESYSTEM-AND-POSTGRESQL-CORRECTNESS.md) | Filesystem and database correctness | ~75% | Done: ext4, XFS and SQLite on both, requalified on format 4. RocksDB now runs in the aged benchmark matrix (go-ycsb A, synced writes, on XFS), with `ldb checkconsistency` and the key count checked after aging and after a clean restart. Open: RocksDB acceptance (`db_bench` and `db_stress` on ext4 and XFS, expected-content checks, cases that trigger flushes and compactions). Dropped: PostgreSQL. |
 | [07](ADR-07-PAGED-MAPPING-AND-CACHE.md) | Paged mapping and bounded cache | 100% | Format 4 replaced the format-3 schema. It keeps the cache, prefetch and bounded recovery. |
 | [08](ADR-08-SEGMENTED-LOG-AND-SPACE-RECLAMATION.md) | Segmented log and space reclamation | ~90%, released in v2.0 | Done: aged SQLite A on raw-LV, XFS-file and ext4-file backings (v2.4 and v2.5, 2026-11-28). Open: aged SQLite F; near-full cleaning ([BUG-PERF-2](BUG-PERF-2-NEAR-FULL-CLEANING.md)); crash tests for the existing discard and windowed-recovery failpoints. Dropped: Delivery 0 simulator, one-head and multi-victim experiments, bounded selection scan. `BLKDISCARD` for block-device backing landed after v2.0. |
-| [09](ADR-09-RELOCATION-COMPRESSION.md) | Compression at relocation | **Not implemented** | Deferred draft. Format 4 already rejects the reserved record kind 6 and mapping bit 31. |
+| [09](ADR-09-RELOCATION-COMPRESSION.md) | Compression at relocation | **Not implemented** | Deferred draft. Format 5 rejects the reserved record kind 6, which compressed records will use; mapping bit 31 is an ordinary address bit (ADR-12). |
 | [10](ADR-10-WORKBENCH-TESTS-AND-REPORTS.md) | Workbench tests and reports | ~70% | Done: reporting CLI, test matrix, pinned tool recipes, KVM boot probe, blockcheck checker library, and a host comparison against LVM thin, with and without dm-integrity, on a RAM disk (provisional, 2026-11-28). Open: blockcheck device runs. Deferred: the comparison in memory-bounded VMs and against LVM-VDO; the KVM boot probe is kept for it. Dropped: the v1.x historical comparison, the workbench layers (TMD-WORKBENCH). |
 | [11](ADR-11-BLKCTL-INSPECTION-TOOL.md) | `msfblkctl` volume inspection and offline check | ~90% | Done: `open_live` with its ownership claim, `open_readonly`, `msfblkctl info` and `msfblkctl check`, which the filesystem lab runs after each clean stop. Open: the 500 GiB `info` timing on NVMe. |
+| [12](ADR-12-FORMAT-5-32-BIT-CHECKSUMS-AND-16-TIB.md) | Format 5: 32-bit checksums, denser records, 16 TiB | ~90%, in v3.0 | Done: the format-5 codecs, the 16 TiB limits, 64 MiB segments above 2 TiB, struct-of-arrays cache and cleaner entries. Open: the aged-workload matrix against v2.8 ([prompt](docs/PROMPT-FORMAT-5-BENCHMARKS.md)). |
 
 Not implemented:
 
@@ -63,14 +64,15 @@ The open items, in priority order.
 - [ADR-10: workbench tests and reports](ADR-10-WORKBENCH-TESTS-AND-REPORTS.md) defines test goals, commands and KPIs.
 - [Benchmarking](docs/BENCHMARKING.md) is the single document for performance: how to run the benchmarks, the workloads and KPIs, the VM environment, the open plans and the recorded results.
 - [ADR-11: msfblkctl volume inspection and offline check](ADR-11-BLKCTL-INSPECTION-TOOL.md) defines the read-only open, the ownership claim of `open_live` and the `msfblkctl` tool.
+- [ADR-12: format 5](ADR-12-FORMAT-5-32-BIT-CHECKSUMS-AND-16-TIB.md) records the format-5 layouts next to the format-4 ones: 32-bit checksums, denser records, no padding, and volumes up to 16 TiB.
 - [Distributed reliable block storage](DISTRIBUTED_RELIABLE_BLOCK_STORAGE.md) is a non-authoritative future design note. It is not an implementation plan.
 
 ## Rust API
 
-### Segmented log and space reclamation (format 4)
+### Segmented log and space reclamation (format 5)
 
-The Rust engine formats and opens ADR-08 version 4 only. It rejects version-1, version-2, version-3
-and unknown-format images before recovery writes anything. There is no migration path. Use freshly
+The Rust engine formats and opens version 5 only: the ADR-08 design with the ADR-12 layouts. It
+rejects version-1 to version-4 and unknown-format images before recovery writes anything. There is no migration path. Use freshly
 formatted disposable images.
 
 The formatter requires the advertised logical size and the raw backing size. For example:
@@ -87,7 +89,7 @@ overwritten. A mounted or otherwise held device is refused.
 msfblkd format /dev/vg0/blockvol --size-mib 102400 --block-device
 ```
 
-`--min-logical-fill-factor` sets the minimum percent of the **logical** volume that must fit as live payload while leaving room for cleaning. It defaults to `100`: for the 128 MiB volume above, all 128 MiB must fit. The formatter tries 32, 16, then 8 MiB segments and picks the largest size that meets the requested fill. If none fits, it rejects the request before creating the image. The reported maximum logical fill is a sizing estimate, not a measured endurance guarantee. Format prints, in MiB, the logical and raw sizes, the segments, the spare space and the reserve: the free segments that writes never use, kept for cleaning and checkpoints. The reserve depends on the mapping cache, so the printed figure holds for the default serve options; `msfblkctl info` shows the same figure. The raw size sets the sparse file's length; it does not reserve that much free space on the host filesystem.
+`--min-logical-fill-factor` sets the minimum percent of the **logical** volume that must fit as live payload while leaving room for cleaning. It defaults to `100`: for the 128 MiB volume above, all 128 MiB must fit. The formatter tries 32, 16, then 8 MiB segments and picks the largest size that meets the requested fill; for a backing above 2 TiB it tries 64 MiB first. If none fits, it rejects the request before creating the image. The reported maximum logical fill is a sizing estimate, not a measured endurance guarantee. Format prints, in MiB, the logical and raw sizes, the segments, the spare space and the reserve: the free segments that writes never use, kept for cleaning and checkpoints. The reserve depends on the mapping cache, so the printed figure holds for the default serve options; `msfblkctl info` shows the same figure. The raw size sets the sparse file's length; it does not reserve that much free space on the host filesystem.
 
 The backing holds two checkpoint descriptors, then whole segments. New writes append on the user head. Relocated copies append on the relocation head. Both heads share one global LSN sequence.
 
@@ -101,7 +103,7 @@ the log can use those segments again. It has two modes:
 When free segments run short, user writes are throttled: they slow down until cleaning catches
 up. Freed segments are hole-punched on a regular file and discarded with `BLKDISCARD` on a block
 device. [ADR-08](ADR-08-SEGMENTED-LOG-AND-SPACE-RECLAMATION.md) and the module documentation of
-`format_v4::reclaim` describe the cleaner.
+`format_v5::reclaim` describe the cleaner.
 
 `Volume::maintain`, `maintain_for` and `wait_for_cleaner` drive maintenance from a request loop. `reclaim_stats`, `log_writes`, `heap_budget` and `space_usage`
 report it.
@@ -117,7 +119,7 @@ After open, ordinary writes, reads, checkpoints and cleaning allocate nothing.
 ### Paged mapping and CLOCK cache
 
 The public engine uses a resident page-pointer index and a bounded mapping cache;
-it does not allocate dense per-LBA address and checksum arrays. Mapping pages hold 336 entries.
+it does not allocate dense per-LBA address and checksum arrays. Mapping pages hold 506 entries.
 
 The cache preallocates slots, a `hashbrown` 0.17.1 hash map, and CLOCK reference bits.
 It fills unused slots sequentially and reuses clean victims. Dirty mapping pages remain
@@ -141,14 +143,14 @@ The automatic budget is the larger of `logical_bytes / 10_000` and the cache all
 needed for the effective write buffer's worst-case mapping working set. The required slot
 count is `min(buffer_payload_slots, volume_mapping_pages)`. Explicit smaller configurations
 are rejected before recovery writes; one-slot caches remain valid with compatible buffers.
-Sizing includes slot padding, hash-map buckets/control bytes, and policy bits. Hash-map
+Sizing includes the slot arrays, hash-map buckets/control bytes, and the CLOCK, dirty and prefetched bits. Hash-map
 reservation is twice the slot count so the pinned implementation can rehash tombstones
 in place. Cache operations allocate nothing after construction. Checkpoint publication
 and bounded recovery can allocate a candidate index or replace a recovery-window cache.
 The budget excludes the resident index, candidate index, I/O and payload buffers,
 allocator overhead, and inline objects; it is not a process RSS limit.
 
-Releases sort the whole buffer by LBA and pack up to 338 payloads per data record,
+Releases sort the whole buffer by LBA and pack up to 507 payloads per data record,
 including payloads from different mapping pages. A flush issues one data-log fsync after
 the required records complete. Cache pressure and replay-threshold checkpoints occur
 before a group, with their own metadata barriers. The checkpoint interval must hold one
@@ -217,7 +219,7 @@ On a block-device backing, `open_live` reads the request limits of the device's 
 The engine then writes each data record, checkpoint batch and relocation record as several
 requests within those limits, and submits them together. A request larger than the limits makes
 io_uring move the write to a worker thread. A write is complete only when all its requests
-complete. On a 512 KiB NVMe queue, a full 1.3 MiB record is three requests. A regular-file
+complete. On a 512 KiB NVMe queue, a full 2 MiB record is four requests. A regular-file
 backing keeps one request per write. `open_live` fails if it cannot read the limits.
 [ADR-07](ADR-07-PAGED-MAPPING-AND-CACHE.md) states the rule.
 
@@ -231,7 +233,7 @@ serves the backing. `check` takes a shared claim, so it refuses a backing that a
 
 ## Inspect a backing with msfblkctl
 
-`msfblkctl` reports the state of a format-4 backing and checks its integrity
+`msfblkctl` reports the state of a format-5 backing and checks its integrity
 ([ADR-11](ADR-11-BLKCTL-INSPECTION-TOOL.md)). Build it with `make bin`, which also builds
 `msfblkd` and links both release builds into `bin/`.
 
@@ -256,7 +258,7 @@ backing; it exits 8 while a daemon or another `open_live` owns the backing.
 | 0 | Every descriptor and page it read is valid. | No errors, no tail. |
 | 1 | Not used. | No errors. The next `open_live` replays a tail. |
 | 4 | A descriptor or page failed validation. The view still prints if one root is valid. | Errors found. |
-| 8 | Could not run: I/O error, not a format-4 backing, or the backing changed faster than the walk. | Could not run: I/O error, not a format-4 backing, or a live volume owns the backing. |
+| 8 | Could not run: I/O error, not a format-5 backing, or the backing changed faster than the walk. | Could not run: I/O error, not a format-5 backing, or a live volume owns the backing. |
 
 The filesystem lab runs `msfblkctl info` and `msfblkctl check` after each clean daemon stop, and
 `make test-compaction-small` runs them on its closed backing.
@@ -357,7 +359,7 @@ The summary is `evidence/test-all-<time>/summary.md`. The link `evidence/test-al
 | fsync01 | `test-fsync01` | Rust | regular-file backing; lost-writeback controls and the opt-in flush retry |
 | fault-seed | `test-fault-seed` | Rust | regular-file backing; runs seed 42, replays its saved plan, and requires an identical trace |
 | acceptance | `test-acceptance` | Rust | regular-file backing in a temporary directory (391 tests in crash mode) |
-| ublk-fio | `test-ublk-fio` | ublk access, `fio` | ublk device, format-4 regular-file backing (ten 32-block segments, thin 4 MiB volume) |
+| ublk-fio | `test-ublk-fio` | ublk access, `fio` | ublk device, format-5 regular-file backing (ten 32-block segments, thin 4 MiB volume) |
 | ext4, xfs | `test-ext4`, `test-xfs` | the above, mount helper, `mkfs`/`fsck` tools | ublk device, filesystem, mount |
 | sqlite-standalone | none: `bash tools/sqlite/test-standalone.sh` | `make setup-sqlite` | SQLite files under `/tmp` |
 | sqlite-probe, sqlite-ext4, sqlite-xfs | `test-sqlite`, `test-sqlite-ext4`, `test-sqlite-xfs` | the filesystem prerequisites, `make setup-sqlite` | ublk device, selected filesystem, mount, databases |
@@ -430,7 +432,7 @@ make lint test
 
 ### Exhaustive engine crash acceptance
 
-`make test-acceptance` runs the full Rust matrix in acceptance crash mode. Each process-crash scenario uses 20 fresh repetitions. Coverage includes record, mapping, log-fsync, checkpoint-body, descriptor, and all 339 stale-tail clearing boundaries. It also covers uncaught-panic recovery and corrupted-checkpoint fallback.
+`make test-acceptance` runs the full Rust matrix in acceptance crash mode. Each process-crash scenario uses 20 fresh repetitions. Coverage includes record, mapping, log-fsync, checkpoint-body, descriptor, and every stale-tail clearing batch boundary. It also covers uncaught-panic recovery and corrupted-checkpoint fallback.
 
 The lab starts only test-created children. It waits for named persistence handshakes, kills only the recorded process group, reaps descendants, and verifies recovery from regular-file backing. It does not require ublk or root access.
 
@@ -589,4 +591,4 @@ Automated engine and ublk lab tests use disposable regular files. Any future LVM
 
 ## Current limits
 
-The format-4 engine has one serialized writer and 4 KiB payloads. It reclaims obsolete blocks but can still run out of usable backing space. The format-4 filesystem and SQLite clean-restart results do not establish power-loss durability. After an uncertain backing failure, the daemon stops serving I/O; the ADR-05 retry is a library opt-in only. Operator-run medium faults and the remaining ADR-06 application gates are separate work.
+The format-5 engine has one serialized writer and 4 KiB payloads. It reclaims obsolete blocks but can still run out of usable backing space. The format-4 filesystem and SQLite clean-restart results do not establish power-loss durability. After an uncertain backing failure, the daemon stops serving I/O; the ADR-05 retry is a library opt-in only. Operator-run medium faults and the remaining ADR-06 application gates are separate work.

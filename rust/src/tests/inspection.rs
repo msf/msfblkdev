@@ -1,7 +1,7 @@
 //! ADR-11: the read-only view and the offline check against images the engine wrote.
 use super::*;
-use crate::format_v4::{
-    RecordKind, data_record::DataRecord, decode_metadata_record, segment_table::SegmentState,
+use crate::format_v5::{
+    data_record::DataRecord, decode_metadata_record, segment_table::SegmentState,
 };
 use crate::{CheckReport, Finding, RootStatus, SelectionMode, Severity, VolumeView};
 use std::sync::Arc;
@@ -183,7 +183,7 @@ fn check_refuses_a_backing_that_open_live_owns_and_info_reads_it() -> io::Result
 }
 
 #[test]
-fn inspection_rejects_a_backing_that_is_not_format_4() -> io::Result<()> {
+fn inspection_rejects_a_backing_that_is_not_format_5() -> io::Result<()> {
     let backing = TemporaryBacking::new()?;
     backing.create_sized(64 * BLOCK_SIZE as u64)?;
     for result in [
@@ -220,11 +220,11 @@ fn structure_blocks(path: &Path, view: &VolumeView) -> io::Result<Vec<(&'static 
     let descriptor = newest_descriptor(path)?;
     let geometry = descriptor.geometry()?;
     let index = descriptor.direct_pages[0];
-    let mapping = read_u32(&read_raw(path, index)?, 40);
+    let mapping = read_u32(&read_raw(path, index)?, 36);
     let page = read_raw(path, mapping)?;
     // A cold LBA: written once, so its payload sits in a sealed segment.
     let (lba, payload) = (HOT_BLOCKS..VOLUME_BLOCKS)
-        .map(|lba| (lba, read_u32(&page, 40 + lba as usize * 4)))
+        .map(|lba| (lba, read_u32(&page, 36 + lba as usize * 4)))
         .find(|&(_, block)| {
             let segment = geometry
                 .segment_of(block)
@@ -232,7 +232,7 @@ fn structure_blocks(path: &Path, view: &VolumeView) -> io::Result<Vec<(&'static 
             view.segments[segment as usize].state == SegmentState::Sealed
         })
         .ok_or_else(|| io::Error::other("no cold payload in a sealed segment"))?;
-    let footer = (payload + 1..payload + 340)
+    let footer = (payload + 1..=payload + crate::MAXIMUM_RECORD_BLOCKS as u32)
         .find(|&block| {
             read_raw(path, block).is_ok_and(|bytes| {
                 DataRecord::decode(&bytes, geometry, descriptor.volume_id)
@@ -247,9 +247,7 @@ fn structure_blocks(path: &Path, view: &VolumeView) -> io::Result<Vec<(&'static 
         .find(|&block| {
             read_raw(path, block).is_ok_and(|bytes| {
                 decode_metadata_record(&bytes, geometry, descriptor.volume_id).is_ok_and(
-                    |(header, _)| {
-                        header.kind == RecordKind::SegmentLink && Some(header.lsn) == seal_lsn
-                    },
+                    |(header, _)| header.kind.is_segment_link() && Some(header.lsn) == seal_lsn,
                 )
             })
         })
@@ -312,7 +310,7 @@ fn view_restarts_when_the_writer_replaces_the_selected_root() -> io::Result<()> 
         }
         panic!("the writer never reused the old root's table page");
     };
-    let view = crate::format_v4::readonly::open_readonly_with(&backing.0, &mut overwrite_the_root)?;
+    let view = crate::format_v5::readonly::open_readonly_with(&backing.0, &mut overwrite_the_root)?;
     assert_eq!(view.restarts, 1);
     assert_valid_roots(&view);
     assert!(view.checkpoint_lsn() > old.checkpoint_lsn);

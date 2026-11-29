@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn recovery_accepts_every_format_four_payload_count() -> io::Result<()> {
+fn recovery_accepts_every_format_five_payload_count() -> io::Result<()> {
     let backing = TemporaryBacking::new()?;
     let volume_blocks = MAXIMUM_PAYLOAD_BLOCKS as u32;
     let record_blocks = (1..=MAXIMUM_PAYLOAD_BLOCKS as u64)
@@ -75,7 +75,7 @@ fn rejects_invalid_footer_with_zero_payloads() -> io::Result<()> {
     )?;
     let footer = raw_footer(volume_id, FORMAT_LSN + 2, clear_start - 1, clear_start);
     assert_raw_footer_checksum_valid(&footer);
-    assert!(crate::format_v4::data_record::DataRecord::decode(&footer, layout, volume_id).is_err());
+    assert!(crate::format_v5::data_record::DataRecord::decode(&footer, layout, volume_id).is_err());
     file.write_all_at(&footer, u64::from(clear_start) * BLOCK_SIZE as u64)?;
     let preserved_block = layout.segment_start(2)?;
     file.write_all_at(
@@ -115,7 +115,7 @@ fn rejects_invalid_footer_above_maximum_payloads() -> io::Result<()> {
         invalid_footer_block,
     );
     assert_raw_footer_checksum_valid(&footer);
-    assert!(crate::format_v4::data_record::DataRecord::decode(&footer, layout, volume_id).is_err());
+    assert!(crate::format_v5::data_record::DataRecord::decode(&footer, layout, volume_id).is_err());
     file.write_all_at(&footer, u64::from(invalid_footer_block) * BLOCK_SIZE as u64)?;
     file.sync_all()?;
     drop(file);
@@ -147,13 +147,13 @@ fn rejects_invalid_footer_declaring_position_beyond_its_segment() -> io::Result<
     );
     for index in 0..PAYLOADS as usize {
         let lba_offset = FOOTER_LBA_OFFSET + index * size_of::<u32>();
-        let checksum_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + index * size_of::<u64>();
+        let checksum_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + index * size_of::<u32>();
         footer[lba_offset..lba_offset + size_of::<u32>()]
             .copy_from_slice(&(index as u32).to_le_bytes());
         let payload_block = clear_start + index as u32;
         let checksum =
             payload_checksum(volume_id, index as u32, payload_block, &[0x7e; BLOCK_SIZE]);
-        footer[checksum_offset..checksum_offset + size_of::<u64>()]
+        footer[checksum_offset..checksum_offset + size_of::<u32>()]
             .copy_from_slice(&checksum.to_le_bytes());
     }
     seal_raw_footer(&mut footer);
@@ -173,7 +173,7 @@ fn rejects_invalid_footer_with_out_of_range_lba() -> io::Result<()> {
         footer[FOOTER_LBA_OFFSET..FOOTER_LBA_OFFSET + size_of::<u32>()]
             .copy_from_slice(&4_u32.to_le_bytes());
         let checksum = payload_checksum(volume_id, 4, first_payload_block, &[0x5a; BLOCK_SIZE]);
-        footer[FOOTER_PAYLOAD_CHECKSUM_OFFSET..FOOTER_PAYLOAD_CHECKSUM_OFFSET + size_of::<u64>()]
+        footer[FOOTER_PAYLOAD_CHECKSUM_OFFSET..FOOTER_PAYLOAD_CHECKSUM_OFFSET + size_of::<u32>()]
             .copy_from_slice(&checksum.to_le_bytes());
     })
 }
@@ -185,8 +185,8 @@ fn rejects_invalid_footer_with_duplicate_lbas() -> io::Result<()> {
         footer[FOOTER_LBA_OFFSET + size_of::<u32>()..FOOTER_LBA_OFFSET + 2 * size_of::<u32>()]
             .copy_from_slice(&first_lba);
         let checksum = payload_checksum(volume_id, 1, first_payload_block + 1, &[0xc3; BLOCK_SIZE]);
-        let checksum_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + size_of::<u64>();
-        footer[checksum_offset..checksum_offset + size_of::<u64>()]
+        let checksum_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + size_of::<u32>();
+        footer[checksum_offset..checksum_offset + size_of::<u32>()]
             .copy_from_slice(&checksum.to_le_bytes());
     })
 }
@@ -203,9 +203,9 @@ fn rejects_invalid_footer_with_nonzero_unused_lba() -> io::Result<()> {
 #[test]
 fn rejects_invalid_footer_with_nonzero_unused_checksum() -> io::Result<()> {
     verify_rejected_two_payload_footer(|footer, _, _| {
-        let unused_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + 2 * size_of::<u64>();
-        footer[unused_offset..unused_offset + size_of::<u64>()]
-            .copy_from_slice(&1_u64.to_le_bytes());
+        let unused_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + 2 * size_of::<u32>();
+        footer[unused_offset..unused_offset + size_of::<u32>()]
+            .copy_from_slice(&1_u32.to_le_bytes());
     })
 }
 
@@ -226,7 +226,7 @@ fn recover_after_stale_tail_crash(test_name: &str, failpoint: &str) -> io::Resul
 /// Sanitation batches of the User head's segment remainder (397 blocks) and the whole
 /// Relocation segment (400 blocks): the failpoint index names a batch on either head.
 fn sanitation_batches() -> u64 {
-    u64::from(PROBE_SEGMENT_BLOCKS).div_ceil(crate::format_v4::storage::BATCH_BLOCKS as u64)
+    u64::from(PROBE_SEGMENT_BLOCKS).div_ceil(crate::format_v5::storage::BATCH_BLOCKS as u64)
 }
 
 #[test]

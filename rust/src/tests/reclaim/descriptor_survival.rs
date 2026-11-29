@@ -107,3 +107,35 @@ fn failed_final_sync_preserves_flushed_data() -> io::Result<()> {
     }
     reject_early_reuse(durable, slot_a)
 }
+
+/// Checkpoint B frees and discards segment 0 only if its table page records it free. A barrier
+/// publication with dirty snapshots and no dirty table page used to free and punch the segment
+/// while B kept A's table page, which still records it pending.
+#[test]
+fn snapshot_only_barrier_publication_records_the_segment_it_frees() -> io::Result<()> {
+    let (backing, _, lsn_a) = prepare_a()?;
+    let mut volume = open_live_with_options(&backing.0, options(1))?;
+    assert_eq!(volume.log.checkpoint_lsn(), lsn_a);
+    assert_eq!(volume.log.segments.published_free_transitions(), 1);
+    volume.write_block(1, &value(77))?;
+    volume.flush()?;
+    // B carries snapshots only: nothing outside the barrier dirtied a table page.
+    assert_eq!(volume.log.checkpoint_lsn(), lsn_a);
+    assert_eq!(volume.log.segments.dirty_table_page_count(), 0);
+    assert!(volume.log.has_dirty_state(&volume.mapping.cache));
+    let step = volume.maintain(SelectionMode::Pressure)?;
+    assert_eq!(step, MaintenanceStep::Published { freed: 1 });
+    // Dropping joins the cleaner, so the punch of segment 0 has completed.
+    drop(volume);
+    let mut findings = Vec::new();
+    crate::check(&backing.0, &mut |finding| findings.push(finding.clone()))?;
+    assert!(findings.is_empty(), "{findings:#?}");
+
+    let mut reopened = open_live_with_options(&backing.0, options(1))?;
+    assert!(reopened.log.checkpoint_lsn() > lsn_a);
+    assert_eq!(reopened.log.segments.state(0), SegmentState::Free);
+    let mut bytes = [0; BLOCK_SIZE];
+    reopened.read_block(1, &mut bytes)?;
+    assert_eq!(bytes, value(77));
+    reopened.close()
+}

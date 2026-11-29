@@ -20,11 +20,11 @@ const BIO_MAX_VECS: u32 = 256;
 /// Every request starts and ends on a 4 KiB block; each block is one page.
 const SECTORS_PER_BLOCK: u64 = (BLOCK_SIZE / 512) as u64;
 
-/// The smallest request the engine cuts. A device with smaller limits gets requests of this size,
-/// and the kernel splits them, as it did before. With this floor, the largest write (one
-/// `MAXIMUM_RECORD_BLOCKS` record) needs at most `most_requests(MAXIMUM_RECORD_BLOCKS)` requests,
-/// which fits the ring.
-const MINIMUM_REQUEST_BLOCKS: u32 = 16;
+/// The smallest request the engine cuts (128 KiB). A device with smaller limits gets requests of
+/// this size, and the kernel splits them, as it did before. With this floor, the largest write
+/// (one `MAXIMUM_RECORD_BLOCKS` record) needs at most `most_requests(MAXIMUM_RECORD_BLOCKS)`
+/// requests, which fits the ring. A 16-block floor does not fit a 508-block record.
+const MINIMUM_REQUEST_BLOCKS: u32 = 32;
 
 /// Requests that one write of `blocks` blocks can need under any accepted limits: requests cut by
 /// size, requests cut by chunk boundaries, and a partial request at each end.
@@ -227,20 +227,23 @@ mod tests {
     }
 
     #[test]
-    fn a_maximal_record_becomes_three_requests_on_this_machine() {
+    fn a_maximal_record_becomes_four_requests_on_this_machine() {
         let limits = WriteLimits::from_queue(queue(512, 129, 0));
-        assert_eq!(lengths(limits, 1_000, 339), [128, 128, 83]);
+        assert_eq!(lengths(limits, 1_000, 508), [128, 128, 128, 124]);
         assert_eq!(lengths(limits, 0, 256), [128, 128]);
         assert_eq!(lengths(limits, 0, 128), [128]);
         assert_eq!(lengths(limits, 0, 1), [1]);
-        assert_eq!(lengths(WriteLimits::UNSPLIT, 0, 339), [339]);
+        assert_eq!(lengths(WriteLimits::UNSPLIT, 0, 508), [508]);
     }
 
     #[test]
     fn no_request_crosses_a_chunk_boundary() {
         // 64-block chunks (256 KiB) under a 128-block request limit.
         let limits = WriteLimits::from_queue(queue(512, 129, 512));
-        assert_eq!(lengths(limits, 60, 339), [4, 64, 64, 64, 64, 64, 15]);
+        assert_eq!(
+            lengths(limits, 60, 508),
+            [4, 64, 64, 64, 64, 64, 64, 64, 56]
+        );
         assert_eq!(lengths(limits, 64, 128), [64, 64]);
         // A partition that starts 8 blocks into a chunk moves the boundaries.
         let shifted = WriteLimits::from_queue(QueueLimits {
@@ -250,7 +253,7 @@ mod tests {
         assert_eq!(lengths(shifted, 0, 70), [56, 14]);
         // A chunk smaller than the floor is ignored rather than overflowing the ring.
         assert_eq!(
-            lengths(WriteLimits::from_queue(queue(512, 129, 8)), 3, 200),
+            lengths(WriteLimits::from_queue(queue(512, 129, 128)), 3, 200),
             [128, 72]
         );
     }
@@ -258,14 +261,14 @@ mod tests {
     #[test]
     fn requests_cover_the_write_in_order_within_the_worst_case_count() {
         let limits = [
-            WriteLimits::from_queue(queue(64, 129, 128)),
-            WriteLimits::from_queue(queue(64, 129, 136)),
+            WriteLimits::from_queue(queue(128, 129, 256)),
+            WriteLimits::from_queue(queue(128, 129, 272)),
             WriteLimits::from_queue(queue(512, 129, 0)),
             WriteLimits::from_queue(queue(4096, 4096, 0)),
         ];
         for limits in limits {
             for physical_block in [0, 1, 7, 15, 16, 4_095] {
-                for blocks in [1, 2, 127, 128, 129, 256, 338, 339] {
+                for blocks in [1, 2, 127, 128, 129, 256, 338, 339, 507, 508] {
                     let requests: Vec<_> = limits.requests(physical_block, blocks).collect();
                     assert!(requests.len() <= most_requests(blocks as u64));
                     let mut next = 0;

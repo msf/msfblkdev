@@ -1,5 +1,5 @@
 use super::*;
-use crate::format_v4::checkpoint_load;
+use crate::format_v5::checkpoint_load;
 use crate::io_accounting::{Reader, Snapshot, Writer};
 use crate::mapping_cache::{Access, Acquisition};
 use std::os::unix::fs::FileExt;
@@ -106,8 +106,11 @@ fn public_accounting_apis_count_format_open_write_checkpoint_and_close() -> io::
     );
     assert_eq!(after_first.write_completed_operations, 3 + 64 + 64);
     // Two descriptors, the table page, then one probe per head: the first block and up to
-    // 338 footer candidates each.
-    assert_eq!(after_first.read_completed_operations, 3 + 2 * 339);
+    // MAXIMUM_PAYLOAD_BLOCKS footer candidates each.
+    assert_eq!(
+        after_first.read_completed_operations,
+        3 + 2 * crate::MAXIMUM_RECORD_BLOCKS
+    );
     assert_eq!(after_first.flush_completed_operations, 2 + 1 + 1);
 
     let mut volume = open_live_with_accounting(
@@ -156,7 +159,7 @@ fn public_accounting_apis_count_format_open_write_checkpoint_and_close() -> io::
 fn format_accounts_table_page_descriptors_and_barriers() -> io::Result<()> {
     let backing = create_backing(1)?;
     let (accounting, reader) = AccountingFixture::new(1024 * 1024)?;
-    crate::format_v4::storage::format(
+    crate::format_v5::storage::format(
         &backing.0,
         4096,
         FormatOptions {
@@ -246,8 +249,8 @@ fn open_write_read_and_close_account_exact_deltas() -> io::Result<()> {
 
 #[test]
 fn checkpoint_load_accounts_reads_and_skips_unmapped_pages() -> io::Result<()> {
-    let backing = create_backing(337)?;
-    format_backing(&backing, 337)?;
+    let backing = create_backing(PAGE + 1)?;
+    format_backing(&backing, PAGE + 1)?;
     let (accounting, reader) = AccountingFixture::new(1)?;
     let file = backing.reopen()?;
     let loaded = checkpoint_load::load(
@@ -271,8 +274,8 @@ fn checkpoint_load_accounts_reads_and_skips_unmapped_pages() -> io::Result<()> {
 #[test]
 fn checkpoint_publish_preserves_the_old_root_until_all_writes_succeed() -> io::Result<()> {
     for blocks in 0..=3 {
-        let backing = create_backing(337)?;
-        format_backing(&backing, 337)?;
+        let backing = create_backing(PAGE + 1)?;
+        format_backing(&backing, PAGE + 1)?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -286,14 +289,16 @@ fn checkpoint_publish_preserves_the_old_root_until_all_writes_succeed() -> io::R
             |geometry| geometry.segment_count,
         )?;
         let original_lsn = loaded.descriptor.checkpoint_lsn;
-        let mut cache = crate::mapping_cache::MappingCache::new(337 * 4096, Some(20_000)).unwrap();
+        let mut cache =
+            crate::mapping_cache::MappingCache::new(u64::from(PAGE + 1) * 4096, Some(20_000))
+                .unwrap();
         let Acquisition::Vacant(vacant) = cache.acquire(0, Access::Recovery).unwrap() else {
             panic!("fresh cache");
         };
         let mut page = vacant
             .install(crate::mapping_cache::MappingEntries::zeroed())
             .unwrap();
-        page.update(0, 3, 9).unwrap();
+        page.update(0, 3, crate::PayloadChecksum(9)).unwrap();
         let (accounting, reader) = AccountingFixture::new((blocks * 4096).max(1))?;
         let mut backing_io = BackingIo::new(Some(accounting.writer()?))?;
         let result = loaded.log.publish(&mut backing_io, &file, &mut cache);
@@ -333,8 +338,8 @@ fn checkpoint_publish_preserves_the_old_root_until_all_writes_succeed() -> io::R
 #[test]
 fn failed_pressure_publication_counts_completed_io_without_counting_publication() -> io::Result<()>
 {
-    let backing = create_backing(337)?;
-    format_backing(&backing, 337)?;
+    let backing = create_backing(PAGE + 1)?;
+    format_backing(&backing, PAGE + 1)?;
     // Sanitation uses 15 blocks, the data record two, and the snapshot one; the direct page
     // write then exhausts the budget.
     let (accounting, _) = AccountingFixture::new((FRESH_SANITATION_BLOCKS + 3) * 4096)?;
@@ -343,7 +348,7 @@ fn failed_pressure_publication_counts_completed_io_without_counting_publication(
     let mut bytes = [0xff; BLOCK_SIZE];
     assert_eq!(
         volume
-            .read_block(336, &mut bytes)
+            .read_block(PAGE, &mut bytes)
             .unwrap_err()
             .raw_os_error(),
         Some(libc::ENOSPC)

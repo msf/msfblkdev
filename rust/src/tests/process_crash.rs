@@ -324,7 +324,9 @@ fn recover_after_checkpoint_crash(
 
     let backing = TemporaryBacking::new()?;
     // Two direct index pages: the second stays untouched and unwritten.
-    let volume_blocks = 336_u32 * 1008 + 1;
+    let volume_blocks = crate::mapping_cache::ENTRIES_PER_PAGE as u32
+        * crate::format_v5::geometry::INDEX_CHILDREN as u32
+        + 1;
     format_segments(&backing, volume_blocks, 8, 64)?;
     let mut volume = open_live(&backing.0)?;
     assert_eq!(volume.log.geometry.direct_pages, 2);

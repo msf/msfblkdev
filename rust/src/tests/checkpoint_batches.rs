@@ -1,5 +1,5 @@
 use super::*;
-use crate::format_v4::{
+use crate::format_v5::{
     checkpoint_load,
     mapping_page::{MappingPageRecord, PageExpectation},
 };
@@ -7,14 +7,14 @@ use crate::io_accounting::{Reader, Writer};
 use crate::mapping_cache::sizing::Sizing;
 
 /// Mapping snapshots per positional write.
-const BATCH: u32 = crate::format_v4::storage::METADATA_BATCH_BLOCKS as u32;
+const BATCH: u32 = crate::format_v5::storage::METADATA_BATCH_BLOCKS as u32;
 /// Dirty pages that fill two snapshot batches and start a third.
 const PAGES: u32 = 2 * BATCH + 1;
 
 /// Eight 2,048-block segments: one publication of `PAGES` snapshots stays inside segment 0.
 fn fixture(pages: u32) -> io::Result<TemporaryBacking> {
     let backing = TemporaryBacking::new()?;
-    format_segments(&backing, pages * 336, 8, 2048)?;
+    format_segments(&backing, pages * PAGE, 8, 2048)?;
     Ok(backing)
 }
 
@@ -41,7 +41,7 @@ fn payload(page: u32) -> [u8; BLOCK_SIZE] {
 
 fn dirty(volume: &mut Volume, pages: u32) -> io::Result<()> {
     for page in 0..pages {
-        volume.write_block(page * 336, &payload(page))?;
+        volume.write_block(page * PAGE, &payload(page))?;
     }
     volume.flush()
 }
@@ -50,7 +50,7 @@ fn verify(backing: &TemporaryBacking, pages: u32) -> io::Result<()> {
     let mut volume = open_live_with_options(&backing.0, options(pages))?;
     for page in 0..pages {
         let mut bytes = [0; BLOCK_SIZE];
-        volume.read_block(page * 336, &mut bytes)?;
+        volume.read_block(page * PAGE, &mut bytes)?;
         assert_eq!(bytes, payload(page));
     }
     volume.close()
@@ -152,7 +152,7 @@ fn short_checkpoint_batches_latch_pressure_failure_and_keep_dirty_pages() -> io:
         // A new page needs a victim; all `PAGES` cache slots are dirty.
         assert!(
             volume
-                .read_block(PAGES * 336, &mut [0; BLOCK_SIZE])
+                .read_block(PAGES * PAGE, &mut [0; BLOCK_SIZE])
                 .is_err()
         );
         assert!(volume.failed);
@@ -170,7 +170,7 @@ fn short_checkpoint_batches_latch_pressure_failure_and_keep_dirty_pages() -> io:
         if prefix_bytes.is_multiple_of(BLOCK_SIZE) {
             verify(&backing, PAGES)?;
         } else {
-            // The independent header checksum at byte 4072 was not written: recognizable
+            // The independent header checksum at byte 4088 was not written: recognizable
             // damaged metadata fails closed instead of being skipped.
             let before = std::fs::read(&backing.0)?;
             let error = open_live_with_options(&backing.0, options(PAGES))

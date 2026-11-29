@@ -1,5 +1,5 @@
 use super::*;
-use crate::format_v4::{
+use crate::format_v5::{
     Geometry as Layout, HeadId,
     descriptor::{CheckpointDescriptor, CheckpointSlot},
     heads::LogPosition,
@@ -8,18 +8,23 @@ use crate::format_v4::{
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
 use xxhash_rust::xxh3::xxh3_64;
-const FORMAT_VERSION: u8 = crate::format_v4::VERSION;
+const FORMAT_VERSION: u8 = crate::format_v5::VERSION;
 const FOOTER_MAGIC: &[u8; 4] = b"VBLF";
 const RECORD_KIND_WRITE: u8 = 1;
 const FOOTER_LBA_OFFSET: usize = 32;
-const FOOTER_PAYLOAD_CHECKSUM_OFFSET: usize = 1384;
-const FOOTER_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 8;
+/// ADR-12: `lba_ids: [u32; 507]` at 32..2060, then `payload_checksums: [u32; 507]` at 2060..4088.
+const FOOTER_PAYLOAD_CHECKSUM_OFFSET: usize = 2060;
+const FOOTER_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 4;
 const CHECKPOINT_MAGIC: &[u8; 4] = b"VBLC";
-const DESCRIPTOR_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 8;
+const DESCRIPTOR_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 4;
+/// Entries per mapping page: LBA `PAGE * p` is the first LBA of mapping page `p`.
+const PAGE: u32 = crate::mapping_cache::ENTRIES_PER_PAGE as u32;
+/// Payloads in one maximal data record.
+const RECORD_PAYLOADS: u32 = MAXIMUM_PAYLOAD_BLOCKS as u32;
 /// The smallest segment the tests use: a link slot plus seven writable blocks.
 const TINY_SEGMENT_BLOCKS: u32 = 8;
-/// A segment large enough for the 339-block probing window plus stale-tail fixtures.
-const PROBE_SEGMENT_BLOCKS: u32 = 400;
+/// A segment large enough for the one-record probing window plus stale-tail fixtures.
+const PROBE_SEGMENT_BLOCKS: u32 = 600;
 
 /// Creates a backing of `segments` whole segments and formats it with that segment size.
 fn format_segments(
@@ -58,7 +63,7 @@ fn last_lsn(volume: &Volume) -> u64 {
     volume.log.next_lsn - 1
 }
 
-fn mapping_arrays(volume: &Volume) -> io::Result<(Vec<u32>, Vec<u64>)> {
+fn mapping_arrays(volume: &Volume) -> io::Result<(Vec<u32>, Vec<crate::PayloadChecksum>)> {
     let mut physical = Vec::new();
     let mut checksums = Vec::new();
     let mut backing_io = BackingIo::new(None)?;
@@ -78,9 +83,9 @@ fn mapping_arrays(volume: &Volume) -> io::Result<(Vec<u32>, Vec<u64>)> {
                 } else {
                     let mut bytes = AlignedBlock([0; BLOCK_SIZE]);
                     read_block_exact(&mut backing_io, &volume.backing, block, &mut bytes)?;
-                    crate::format_v4::mapping_page::MappingPageRecord::decode(
+                    crate::format_v5::mapping_page::MappingPageRecord::decode(
                         &bytes.0,
-                        &crate::format_v4::mapping_page::PageExpectation {
+                        &crate::format_v5::mapping_page::PageExpectation {
                             geometry,
                             volume_id: volume.log.volume_id,
                             page_id,
@@ -113,14 +118,19 @@ use xxhash_rust::xxh3::xxh3_64_with_seed;
 
 struct TemporaryBacking(PathBuf);
 
+/// Tests run on parallel threads, and two threads can read the same clock value. The counter
+/// keeps every path of this process distinct.
+static NEXT_BACKING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl TemporaryBacking {
     fn new() -> io::Result<Self> {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_nanos();
+        let sequence = NEXT_BACKING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(Self(std::env::temp_dir().join(format!(
-            "block-storage-{}-{nonce}",
+            "block-storage-{}-{nonce}-{sequence}",
             std::process::id()
         ))))
     }
@@ -355,14 +365,14 @@ fn write_raw_record_payloads(
         let payload_block = previous_footer_block + 1 + index as u32;
         let payload = [byte; BLOCK_SIZE];
         let lba_offset = FOOTER_LBA_OFFSET + index * size_of::<u32>();
-        let checksum_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + index * size_of::<u64>();
+        let checksum_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + index * size_of::<u32>();
         footer[lba_offset..lba_offset + size_of::<u32>()].copy_from_slice(&lba.to_le_bytes());
-        footer[checksum_offset..checksum_offset + size_of::<u64>()].copy_from_slice(
+        footer[checksum_offset..checksum_offset + size_of::<u32>()].copy_from_slice(
             &payload_checksum(volume_id, lba, payload_block, &payload).to_le_bytes(),
         );
         file.write_all_at(&payload, u64::from(payload_block) * BLOCK_SIZE as u64)?;
     }
-    let footer_checksum = xxh3_64(&footer);
+    let footer_checksum = xxh3_64(&footer[..FOOTER_CHECKSUM_OFFSET]) as u32;
     footer[FOOTER_CHECKSUM_OFFSET..].copy_from_slice(&footer_checksum.to_le_bytes());
     file.write_all_at(&footer, u64::from(footer_block) * BLOCK_SIZE as u64)?;
     Ok(footer)
@@ -390,15 +400,16 @@ fn formatted_volume_id(backing: &TemporaryBacking) -> io::Result<u64> {
 
 fn seal_raw_footer(footer: &mut [u8; BLOCK_SIZE]) {
     footer[FOOTER_CHECKSUM_OFFSET..].fill(0);
-    let checksum = xxh3_64(footer);
+    let checksum = xxh3_64(&footer[..FOOTER_CHECKSUM_OFFSET]) as u32;
     footer[FOOTER_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
 }
 
 fn assert_raw_footer_checksum_valid(footer: &[u8; BLOCK_SIZE]) {
-    let stored_checksum = read_u64(footer, FOOTER_CHECKSUM_OFFSET);
-    let mut checksummed = *footer;
-    checksummed[FOOTER_CHECKSUM_OFFSET..].fill(0);
-    assert_eq!(xxh3_64(&checksummed), stored_checksum);
+    let stored_checksum = read_u32(footer, FOOTER_CHECKSUM_OFFSET);
+    assert_eq!(
+        xxh3_64(&footer[..FOOTER_CHECKSUM_OFFSET]) as u32,
+        stored_checksum
+    );
 }
 
 fn raw_footer(
@@ -454,7 +465,10 @@ fn verify_recovery_stops_before_invalid_footer(
     assert_eq!(user_position(&volume).boundary + 1, clear_start);
     assert_eq!(log_bytes_since_checkpoint(&volume), (2 * BLOCK_SIZE) as u64);
     assert_eq!(mapping_arrays(&volume)?.0, [clear_start - 2, 0, 0, 0]);
-    assert_eq!(mapping_arrays(&volume)?.1[1..], [0, 0, 0]);
+    assert_eq!(
+        mapping_arrays(&volume)?.1[1..],
+        [crate::PayloadChecksum::ZERO; 3]
+    );
 
     let mut actual = [0; BLOCK_SIZE];
     volume.read_block(0, &mut actual)?;
@@ -534,8 +548,8 @@ struct InvalidGapFixture {
     backing_bytes: u64,
 }
 
-/// One valid record, then 339 stale blocks and a complete but unreachable record further
-/// inside segment 0. Format 4 zeroes the whole rest of the segment.
+/// One valid record, then one record of stale blocks and a complete but unreachable record further
+/// inside segment 0. Format 5 zeroes the whole rest of the segment.
 fn prepare_invalid_gap_fixture() -> io::Result<InvalidGapFixture> {
     let backing = TemporaryBacking::new()?;
     let layout = format_segments(&backing, 2, 6, PROBE_SEGMENT_BLOCKS)?;
@@ -611,7 +625,7 @@ mod checkpoint_batches;
 mod checkpoint_replay;
 mod cleaner_thread;
 mod format_geometry;
-mod format_v4_protocol;
+mod format_v5_protocol;
 mod fsync01;
 mod grouped_release;
 mod inspection;

@@ -1,4 +1,4 @@
-//! `msfblkctl`: inspect and check a format-4 backing (ADR-11).
+//! `msfblkctl`: inspect and check a format-5 backing (ADR-11).
 //!
 //! `info` reads one checkpoint and is safe on a backing that a daemon serves. `check` verifies
 //! every checksum and reference and refuses a backing that a live volume owns.
@@ -27,7 +27,7 @@ const EXIT_CLEAN: u8 = 0;
 const EXIT_TAIL: u8 = 1;
 /// A descriptor or page failed validation (`info`), or errors were found (`check`).
 const EXIT_DAMAGED: u8 = 4;
-/// Could not run: usage, I/O, not format 4, owned by a live volume, or changed too fast.
+/// Could not run: usage, I/O, not format 5, owned by a live volume, or changed too fast.
 const EXIT_NOT_RUN: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -790,7 +790,7 @@ mod tests {
         };
         VolumeView {
             volume_id: 0x3f9a_1c07_5e2b_40d1,
-            format_version: 4,
+            format_version: 5,
             backing: BackingInfo {
                 kind: BackingKind::RegularFile,
                 bytes: 185 << 20,
@@ -839,7 +839,7 @@ mod tests {
             assert!(line.chars().count() <= 80, "{} columns: {line}", line.len());
         }
         for expected in [
-            "volume     3f9a1c075e2b40d1   format 4   block 4 KiB",
+            "volume     3f9a1c075e2b40d1   format 5   block 4 KiB",
             "  logical             128.0 MiB",
             "  mapped               32.8 MiB    25.6% of logical",
             "log        23 segments × 8.0 MiB = 184.0 MiB",

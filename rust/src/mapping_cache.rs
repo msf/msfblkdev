@@ -6,23 +6,24 @@ pub(crate) mod sizing;
 #[cfg(test)]
 mod tests;
 
+use crate::PayloadChecksum;
 use clock::Clock;
 use sizing::{Lookup, Sizing, filled_slice, new_lookup};
 
-// ADR-07 packs 336 physical addresses and payload checksums into each mapping page.
-pub(super) const ENTRIES_PER_PAGE: usize = 336;
+// ADR-12 packs 506 physical addresses and payload checksums into each mapping page.
+pub(super) const ENTRIES_PER_PAGE: usize = 506;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MappingEntries {
     pub(super) physical_addr: [u32; ENTRIES_PER_PAGE],
-    pub(super) payload_checksum: [u64; ENTRIES_PER_PAGE],
+    pub(super) payload_checksum: [PayloadChecksum; ENTRIES_PER_PAGE],
 }
 
 impl MappingEntries {
     pub(super) fn zeroed() -> Self {
         Self {
             physical_addr: [0; ENTRIES_PER_PAGE],
-            payload_checksum: [0; ENTRIES_PER_PAGE],
+            payload_checksum: [PayloadChecksum::ZERO; ENTRIES_PER_PAGE],
         }
     }
 
@@ -33,8 +34,8 @@ impl MappingEntries {
             .zip(&self.payload_checksum)
             .enumerate()
         {
-            if (physical == 0 && checksum != 0)
-                || (index >= valid_entries && (physical != 0 || checksum != 0))
+            if (physical == 0 && checksum != PayloadChecksum::ZERO)
+                || (index >= valid_entries && (physical != 0 || checksum != PayloadChecksum::ZERO))
             {
                 return Err(CacheError::InvalidMapping);
             }
@@ -43,12 +44,59 @@ impl MappingEntries {
     }
 }
 
-#[derive(Clone)]
-struct Slot {
-    entries: MappingEntries,
-    page_id: u32,
-    dirty: bool,
-    prefetched: bool,
+/// One flag per cache slot, 64 slots to a word, so a walk over the flags reads no entries.
+struct SlotFlags(Box<[u64]>);
+
+impl SlotFlags {
+    fn new(capacity: usize) -> Result<Self, CacheError> {
+        Ok(Self(filled_slice(
+            capacity.div_ceil(u64::BITS as usize),
+            0,
+        )?))
+    }
+
+    /// Bytes of the flags of `capacity` slots.
+    const fn bytes(capacity: usize) -> usize {
+        capacity.div_ceil(u64::BITS as usize) * size_of::<u64>()
+    }
+
+    fn get(&self, slot: usize) -> bool {
+        self.0[slot / 64] & (1 << (slot % 64)) != 0
+    }
+
+    fn set(&mut self, slot: usize, value: bool) {
+        let mask = 1 << (slot % 64);
+        if value {
+            self.0[slot / 64] |= mask;
+        } else {
+            self.0[slot / 64] &= !mask;
+        }
+    }
+
+    fn clear_all(&mut self) {
+        self.0.fill(0);
+    }
+
+    /// The set slots below `limit`, in slot order.
+    fn ones(&self, limit: usize) -> impl Iterator<Item = usize> + '_ {
+        self.0
+            .iter()
+            .enumerate()
+            .take(limit.div_ceil(64))
+            .flat_map(|(word_index, &word)| {
+                // Bounded by the 64 bits of the word: each step clears the lowest set bit.
+                std::iter::successors((word != 0).then_some(word), |&rest| {
+                    let rest = rest & (rest - 1);
+                    (rest != 0).then_some(rest)
+                })
+                .map(move |rest| word_index * 64 + rest.trailing_zeros() as usize)
+            })
+            .take_while(move |&slot| slot < limit)
+    }
+
+    fn allocated_bytes(&self) -> usize {
+        size_of_val(self.0.as_ref())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,15 +149,21 @@ pub struct Snapshot {
     pub sizing: Sizing,
 }
 
+/// The cache keeps one array per slot field: entries, page IDs and two flag bitmaps.
 pub(super) struct MappingCache {
-    slots: Box<[Slot]>,
+    entries: Box<[MappingEntries]>,
+    page_ids: Box<[u32]>,
+    /// Pages changed since the last publication; they stay resident until it succeeds.
+    dirty: SlotFlags,
+    /// Pages loaded ahead of a demand read and not read since.
+    prefetched: SlotFlags,
     dirty_order: Box<[u32]>,
     lookup: Lookup,
     clock: Clock,
     sizing: Sizing,
     volume_blocks: u32,
     resident: usize,
-    /// Resident slots whose `dirty` flag is set. Every flag change goes through
+    /// Resident slots whose dirty flag is set. Every flag change goes through
     /// `CachedPage::set_dirty`, `checkpoint_published` or `reset`, so the hot write path reads
     /// this instead of scanning every slot.
     dirty_slots: usize,
@@ -126,7 +180,9 @@ pub(super) enum Acquisition<'a> {
 }
 
 pub(super) struct CachedPage<'a> {
-    slot: &'a mut Slot,
+    entries: &'a mut MappingEntries,
+    slot: usize,
+    dirty: &'a mut SlotFlags,
     valid_entries: usize,
     dirty_slots: &'a mut usize,
 }
@@ -142,32 +198,30 @@ impl MappingCache {
         let sizing = Sizing::new(logical_bytes, budget)?;
         let lookup = new_lookup(sizing.capacity)?;
         let clock = Clock::new(sizing.capacity)?;
-        let slots = filled_slice(
-            sizing.capacity,
-            Slot {
-                entries: MappingEntries::zeroed(),
-                page_id: 0,
-                dirty: false,
-                prefetched: false,
-            },
-        )?;
+        let entries = filled_slice(sizing.capacity, MappingEntries::zeroed())?;
+        let page_ids = filled_slice(sizing.capacity, 0)?;
+        let dirty = SlotFlags::new(sizing.capacity)?;
+        let prefetched = SlotFlags::new(sizing.capacity)?;
         assert_eq!(
             lookup.allocation_size(),
             sizing.lookup_bytes,
             "lookup allocation must match sizing"
         );
         assert_eq!(
-            clock.allocated_bytes(),
+            clock.allocated_bytes() + dirty.allocated_bytes() + prefetched.allocated_bytes(),
             sizing.policy_bytes,
             "policy allocation must match sizing"
         );
         assert_eq!(
-            std::mem::size_of_val(slots.as_ref()),
+            size_of_val(entries.as_ref()) + size_of_val(page_ids.as_ref()),
             sizing.slot_bytes,
             "slot allocation must match sizing"
         );
         Ok(Self {
-            slots,
+            entries,
+            page_ids,
+            dirty,
+            prefetched,
             dirty_order: filled_slice(sizing.capacity, 0)?,
             lookup,
             clock,
@@ -221,24 +275,25 @@ impl MappingCache {
     fn resolve(&mut self, page_id: u32) -> Acquisition<'_> {
         if let Some(&slot) = self.lookup.get(&page_id) {
             let slot = usize::try_from(slot).expect("slot fits usize");
-            if self.slots[slot].prefetched {
+            if self.prefetched.get(slot) {
                 self.counters.prefetch_hits += 1;
-                self.slots[slot].prefetched = false;
+                self.prefetched.set(slot, false);
             }
             self.clock.access(slot);
             let valid_entries = self.valid_entries(page_id);
             return Acquisition::Resident(CachedPage {
-                slot: self.slots.get_mut(slot).expect("resident slot in range"),
+                entries: self.entries.get_mut(slot).expect("resident slot in range"),
+                slot,
+                dirty: &mut self.dirty,
                 valid_entries,
                 dirty_slots: &mut self.dirty_slots,
             });
         }
-        let slot = if self.resident < self.slots.len() {
+        let slot = if self.resident < self.entries.len() {
             Some(self.resident)
         } else {
-            let (victim, examined) = self
-                .clock
-                .victim(|slot| !self.slots.get(slot).expect("CLOCK slot in range").dirty);
+            let dirty = &self.dirty;
+            let (victim, examined) = self.clock.victim(|slot| !dirty.get(slot));
             self.counters.victim_slots_examined += examined;
             victim
         };
@@ -259,32 +314,25 @@ impl MappingCache {
     pub(super) fn residency(&self, page_id: u32) -> Option<bool> {
         self.lookup
             .get(&page_id)
-            .map(|slot| self.slots[*slot as usize].dirty)
+            .map(|slot| self.dirty.get(*slot as usize))
     }
 
     pub(super) fn dirty_pages(&self) -> impl Iterator<Item = (u32, &MappingEntries)> {
-        self.slots
-            .iter()
-            .take(self.resident)
-            .filter(|slot| slot.dirty)
-            .map(|slot| (slot.page_id, &slot.entries))
+        self.dirty
+            .ones(self.resident)
+            .map(|slot| (self.page_ids[slot], &self.entries[slot]))
     }
 
     pub(super) fn sorted_dirty_pages(&mut self) -> impl Iterator<Item = (u32, &MappingEntries)> {
         let mut count = 0;
-        for slot in self
-            .slots
-            .iter()
-            .take(self.resident)
-            .filter(|slot| slot.dirty)
-        {
-            self.dirty_order[count] = slot.page_id;
+        for slot in self.dirty.ones(self.resident) {
+            self.dirty_order[count] = self.page_ids[slot];
             count += 1;
         }
         self.dirty_order[..count].sort_unstable();
         self.dirty_order[..count].iter().map(|&id| {
             let slot = self.lookup[&id] as usize;
-            (id, &self.slots[slot].entries)
+            (id, &self.entries[slot])
         })
     }
 
@@ -297,13 +345,13 @@ impl MappingCache {
         if self.lookup.contains_key(&page_id) {
             return Ok(false);
         }
-        let slot = if self.resident < self.slots.len() {
+        let slot = if self.resident < self.entries.len() {
             self.resident
         } else {
             let Some(slot) = self
                 .clock
                 .cold_candidates()
-                .find(|&slot| !self.slots[slot].dirty)
+                .find(|&slot| !self.dirty.get(slot))
             else {
                 return Ok(false);
             };
@@ -316,7 +364,7 @@ impl MappingCache {
             slot,
         }
         .install(entries)?;
-        self.slots[slot].prefetched = true;
+        self.prefetched.set(slot, true);
         self.clock.remove(slot);
         self.counters.prefetched_pages += 1;
         Ok(true)
@@ -329,10 +377,8 @@ impl MappingCache {
         self.clock = Clock::new(self.sizing.capacity).expect("validated capacity");
         self.resident = 0;
         self.dirty_slots = 0;
-        for slot in self.slots.iter_mut() {
-            slot.dirty = false;
-            slot.prefetched = false;
-        }
+        self.dirty.clear_all();
+        self.prefetched.clear_all();
         assert_eq!(
             self.lookup.allocation_size(),
             self.sizing.lookup_bytes,
@@ -342,9 +388,7 @@ impl MappingCache {
 
     /// The caller must invoke this only after successful checkpoint publication.
     pub(super) fn checkpoint_published(&mut self) {
-        for slot in self.slots.iter_mut().take(self.resident) {
-            slot.dirty = false;
-        }
+        self.dirty.clear_all();
         self.dirty_slots = 0;
     }
 
@@ -353,7 +397,7 @@ impl MappingCache {
     pub(super) fn is_dirty(&self, page_id: u32) -> bool {
         self.lookup.get(&page_id).is_some_and(|&slot| {
             let slot = usize::try_from(slot).expect("slot fits usize");
-            self.slots[slot].dirty
+            self.dirty.get(slot)
         })
     }
 
@@ -378,7 +422,7 @@ impl MappingCache {
 
 impl CachedPage<'_> {
     pub(super) fn entries(&self) -> &MappingEntries {
-        &self.slot.entries
+        self.entries
     }
 
     /// Forces the next publication to rewrite this page's snapshot without changing entries.
@@ -387,8 +431,8 @@ impl CachedPage<'_> {
     }
 
     fn set_dirty(&mut self) {
-        if !self.slot.dirty {
-            self.slot.dirty = true;
+        if !self.dirty.get(self.slot) {
+            self.dirty.set(self.slot, true);
             *self.dirty_slots += 1;
         }
     }
@@ -397,22 +441,20 @@ impl CachedPage<'_> {
         &mut self,
         entry: usize,
         physical: u32,
-        checksum: u64,
+        checksum: PayloadChecksum,
     ) -> Result<(), CacheError> {
         if entry >= self.valid_entries {
             return Err(CacheError::InvalidEntry);
         }
-        if physical == 0 && checksum != 0 {
+        if physical == 0 && checksum != PayloadChecksum::ZERO {
             return Err(CacheError::InvalidMapping);
         }
         *self
-            .slot
             .entries
             .physical_addr
             .get_mut(entry)
             .expect("validated entry") = physical;
         *self
-            .slot
             .entries
             .payload_checksum
             .get_mut(entry)
@@ -425,14 +467,14 @@ impl CachedPage<'_> {
 impl<'a> VacantPage<'a> {
     pub(super) fn prefetch_limit(&self, maximum: usize) -> usize {
         assert!(maximum > 0);
-        let unused = self.cache.slots.len() - self.cache.resident;
+        let unused = self.cache.entries.len() - self.cache.resident;
         let available = unused.saturating_sub(usize::from(self.slot == self.cache.resident))
             + self
                 .cache
                 .clock
                 .cold_candidates()
                 .filter(|&slot| {
-                    slot < self.cache.resident && slot != self.slot && !self.cache.slots[slot].dirty
+                    slot < self.cache.resident && slot != self.slot && !self.cache.dirty.get(slot)
                 })
                 .take(maximum - 1)
                 .count();
@@ -448,17 +490,19 @@ impl<'a> VacantPage<'a> {
     pub(super) fn install(self, entries: MappingEntries) -> Result<CachedPage<'a>, CacheError> {
         let valid_entries = self.cache.valid_entries(self.page_id);
         entries.validate(valid_entries)?;
-        let slot = self
-            .cache
-            .slots
-            .get_mut(self.slot)
-            .expect("reserved slot in range");
-        assert!(!slot.dirty, "dirty pages cannot be replaced");
+        assert!(
+            self.slot < self.cache.entries.len(),
+            "reserved slot in range"
+        );
+        assert!(
+            !self.cache.dirty.get(self.slot),
+            "dirty pages cannot be replaced"
+        );
         if self.slot < self.cache.resident {
-            if slot.prefetched {
+            if self.cache.prefetched.get(self.slot) {
                 self.cache.counters.prefetch_unused_evictions += 1;
             }
-            let removed = self.cache.lookup.remove(&slot.page_id);
+            let removed = self.cache.lookup.remove(&self.cache.page_ids[self.slot]);
             assert_eq!(
                 removed,
                 Some(u32::try_from(self.slot).expect("slot fits")),
@@ -483,15 +527,15 @@ impl<'a> VacantPage<'a> {
             self.cache.sizing.lookup_bytes,
             "lookup must not grow"
         );
-        *slot = Slot {
-            entries,
-            page_id: self.page_id,
-            dirty: false,
-            prefetched: false,
-        };
+        self.cache.page_ids[self.slot] = self.page_id;
+        self.cache.prefetched.set(self.slot, false);
+        let slot_entries = &mut self.cache.entries[self.slot];
+        *slot_entries = entries;
         self.cache.clock.insert(self.slot);
         Ok(CachedPage {
-            slot,
+            entries: slot_entries,
+            slot: self.slot,
+            dirty: &mut self.cache.dirty,
             valid_entries,
             dirty_slots: &mut self.cache.dirty_slots,
         })

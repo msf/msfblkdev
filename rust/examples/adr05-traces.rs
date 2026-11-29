@@ -5,7 +5,8 @@ use msfblk::{
 use std::{env, fs, io, path::Path, time::Duration};
 
 const BLOCK: usize = 4096;
-const LBAS: u32 = 680; // Three mapping pages, even though the write set is small.
+// Three format-5 mapping pages of 506 LBAs, even though the write set is small.
+const LBAS: u32 = 1020;
 const SEGMENT: u64 = 32 * BLOCK as u64;
 const INITIAL: u64 = 2 * BLOCK as u64 + 32 * SEGMENT;
 const GROWN: u64 = INITIAL + 4 * SEGMENT;
@@ -84,7 +85,8 @@ fn main() -> io::Result<()> {
         return Err(invalid());
     }
     let (slots, buffer, interval) = match profile.as_str() {
-        "small" => (1, 1, 339),
+        // The checkpoint interval can't be below one maximal format-5 record: 508 blocks.
+        "small" => (1, 1, 508),
         "wide" => (3, 8, 1024),
         _ => return Err(invalid()),
     };
