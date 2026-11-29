@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "thin-integ-xfs": "baseline: XFS on LVM thin on dm-integrity"
+  },
+  "benchmarks": {
+    "sqlite-a": "YCSB A on SQLite",
+    "rocksdb-a": "YCSB A on RocksDB"
+  },
+  "repeats": 1,
+  "order_seed": 20261127,
+  "order": [
+    "thin-integ-xfs__rocksdb-a__r1",
+    "thin-integ-xfs__sqlite-a__r1"
+  ],
+  "daemon": null
+}

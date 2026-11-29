@@ -1,0 +1,32 @@
+{
+  "seconds": 176.104,
+  "threads": [],
+  "devices": {
+    "dm-17": {
+      "writes_per_second": 6081.1,
+      "write_mib_per_second": 59.5,
+      "write_await_ms": 1.34,
+      "flushes_per_second": 0.0,
+      "flush_await_ms": null,
+      "utilization": 0.0684,
+      "average_queue": 8.19
+    },
+    "dm-14": {
+      "writes_per_second": 4817.1,
+      "write_mib_per_second": 64.7,
+      "write_await_ms": 0.002,
+      "flushes_per_second": 0.0,
+      "flush_await_ms": null,
+      "utilization": 0.0119,
+      "average_queue": 0.01
+    }
+  },
+  "pressure": {
+    "cpu_some": 0.0051,
+    "cpu_full": 0.0,
+    "io_some": 0.9751,
+    "io_full": 0.8708,
+    "memory_some": 0.0,
+    "memory_full": 0.0
+  }
+}

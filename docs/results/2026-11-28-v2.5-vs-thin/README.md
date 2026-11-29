@@ -3,10 +3,8 @@
 Open `report.html` for the tables, the charts, the time plots of every run and the exact commands.
 This file records how the runs were made and what they show.
 
-**Status: interim (2026-11-29 08:40 UTC).** v2.4 and v2.8 on the raw LV are complete. Of the
-baselines, 7 of 12 runs are done; `thin-xfs` on `sqlite-a`, `rocksdb-b` and `thin-integ-raw` on
-`fio-uniform`, and both `thin-integ-xfs` runs are still in the queue. The baselines do not depend
-on our version, so each baseline cell has one run.
+All 12 baseline runs and both versions of our daemon on the raw LV passed. The baselines do not
+depend on our version, so each baseline cell has one run.
 
 ## 2026-11-29: v2.4, v2.8 and the thin baselines
 
@@ -26,7 +24,7 @@ on our version, so each baseline cell has one run.
   includes dm-integrity's journal.
 - **Baseline runs with fio:** they reached the limit of 40 backing sizes of writes in 5-8 minutes,
   before 15 minutes of aging. Their throughput was steady.
-- **Order:** the baselines started at 06:47 UTC, after both versions of our daemon.
+- **Order:** the baselines ran from 06:47 to 10:08 UTC, after both versions of our daemon.
 
 ### Failed and excluded runs
 
@@ -44,6 +42,8 @@ The change in brackets is v2.8 against v2.4. Limits: see
 |---|---|---:|---|---:|---:|---:|---:|
 | sqlite-a | ours, raw LV (v2.4) | 9,577 | 93 / 535 / 10,009 | 3.12 | 43.9 | 0.0 | 1.40 |
 |  | ours, raw LV (v2.8) | 11,106 (+16%) | 75 / 452 / 9,669 | 2.85 | 32.8 | 0.0 | 0.33 |
+|  | baseline: XFS on LVM thin | 14,720 | 55 / 114 / 3,857 | 1.00 | – | – | – |
+|  | baseline: XFS on LVM thin on dm-integrity | 12,082 | 75 / 226 / 4,092 | 19.25 | – | – | – |
 | sqlite-b | ours, raw LV (v2.4) | 24,327 | 196 / 910 / 8,711 | 4.60 | 6.8 | 0.0 | 1.66 |
 |  | ours, raw LV (v2.8) | 25,282 (+4%) | 160 / 898 / 9,153 | 5.23 | 5.8 | 0.0 | 1.15 |
 |  | baseline: XFS on LVM thin | 31,711 | 80 / 177 / 4,256 | 1.00 | – | – | – |
@@ -53,8 +53,10 @@ The change in brackets is v2.8 against v2.4. Limits: see
 | rocksdb-a | ours, raw LV (v2.4) | 6,912 | 193 / 308 / 9,831 | 1.35 | 59.9 | 0.0 | 0.91 |
 |  | ours, raw LV (v2.8) | 8,172 (+18%) | 156 / 274 / 8,307 | 1.40 | 41.8 | 0.0 | 0.41 |
 |  | baseline: XFS on LVM thin | 9,594 | 127 / 242 / 2,660 | 1.10 | – | – | – |
+|  | baseline: XFS on LVM thin on dm-integrity | 7,682 | 164 / 633 / 5,740 | 11.49 | – | – | – |
 | rocksdb-b | ours, raw LV (v2.4) | 25,737 | 205 / 805 / 9,766 | 1.68 | 7.3 | 0.0 | 1.29 |
 |  | ours, raw LV (v2.8) | 27,770 (+8%) | 164 / 744 / 8,294 | 1.68 | 5.4 | 0.0 | 1.02 |
+|  | baseline: XFS on LVM thin | 31,185 | 124 / 255 / 2,910 | 1.10 | – | – | – |
 | rocksdb-a-zipf | ours, raw LV (v2.4) | 7,545 | 184 / 283 / 8,064 | 1.43 | 55.1 | 0.0 | 0.91 |
 |  | ours, raw LV (v2.8) | 8,831 (+17%) | 150 / 248 / 6,506 | 1.44 | 38.3 | 0.0 | 0.43 |
 |  | baseline: XFS on LVM thin | 10,416 | 118 / 237 / 1,778 | 1.12 | – | – | – |
@@ -67,17 +69,22 @@ The change in brackets is v2.8 against v2.4. Limits: see
 | fio-uniform | ours, raw LV (v2.4) | 34,336 | 80 / 831 / 153,092 | 10.98 | 38.9 | 61.5 | 1.42 |
 |  | ours, raw LV (v2.8) | 32,552 (-5%) | 110 / 19,136 / 92,799 | 11.93 | 41.5 | 22.0 | 1.40 |
 |  | baseline: LVM thin LV | 282,196 | 117 / 190 / 238 | 1.00 | – | – | – |
+|  | baseline: LVM thin LV on dm-integrity | 193,633 | 139 / 614 / 4,186 | 2.76 | – | – | – |
 
 ### What the numbers show
 
-1. **v2.8 closes part of the gap to plain thin on the databases.** On `rocksdb-a`, v2.4 has 28%
-   less throughput than `thin-xfs`, and v2.8 has 15% less. On `sqlite-b`, v2.8 has 20% less.
-   On `sqlite-a-zipf`, v2.8 has 25% less.
+1. **v2.8 closes part of the gap to plain thin on the databases.** On the 6 database workloads,
+   v2.8 has 11-25% less throughput than `thin-xfs`; v2.4 had 17-35% less. The gap is largest on
+   SQLite A (25%) and smallest on RocksDB B (11%).
 2. **Our tail latency is still longer than thin's.** On the databases, our write p99.9 is 2-4 times
    that of `thin-xfs`, and our write p99 is 1-5 times.
-3. **On fio we are 6-9 times slower than plain thin** and 4.3 times slower than thin on
-   dm-integrity at 95% fill. dm-integrity has a WA of 2.7 there, and ours is 8.5.
-4. **v2.4 against v2.8:** see
+3. **Against thin on dm-integrity, which also keeps checksums, v2.8 is close on the databases.**
+   On `rocksdb-a`, v2.8 is 6% faster (8,172 against 7,682 ops/s) and its write p99 is 57% lower
+   (274 against 633 µs). On `sqlite-a`, v2.8 is 8% slower. Our write p99.9 is 1.4-2.4 times
+   theirs. dm-integrity's WA is 11.5 on RocksDB and 19.3 on SQLite; ours is 1.4 and 2.9.
+4. **On fio we are 6-9 times slower than plain thin** and 4.3-5.9 times slower than thin on
+   dm-integrity. dm-integrity's WA is 2.7-2.8; ours is 8.5 at 95% fill and 11.9 at 100%.
+5. **v2.4 against v2.8:** see
    [the backing comparison](../2026-11-28-v2.4-backings/README.md#what-changed-from-v24-to-v28).
 
 ## 2026-11-28: v2.5 against thin (superseded)
