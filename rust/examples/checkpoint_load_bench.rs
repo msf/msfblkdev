@@ -15,8 +15,8 @@ use msfblk::{
 };
 use std::{env, io, path::Path, time::Instant};
 
-/// Entries per mapping page (ADR-07).
-const ENTRIES_PER_PAGE: u32 = 336;
+/// Entries per mapping page in format 5 (ADR-12).
+const ENTRIES_PER_PAGE: u32 = 506;
 const BLOCK: usize = 4096;
 /// Flush this often so the write buffer releases full records.
 const FLUSH_EVERY: u32 = 4096;
