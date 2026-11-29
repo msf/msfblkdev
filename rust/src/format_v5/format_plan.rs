@@ -20,6 +20,18 @@ pub struct FormatPlan {
     pub expected_max_logical_fill: u8,
 }
 
+/// Backings larger than this also try 64 MiB segments (ADR-12). 32 MiB segments address at most
+/// about 12.9 TiB of backing. When 32 and 64 MiB segments differ in cleaning cost is an open
+/// question; below this size the formatter keeps the sizes that the tests exercise.
+const LARGE_SEGMENT_MINIMUM_RAW_BYTES: u64 = 2 << 40;
+const LARGE_SEGMENT_BYTES: u64 = 64 << 20;
+const _: () = assert!(
+    super::FIRST_SEGMENT_BLOCK as u64
+        + super::geometry::MAX_SEGMENTS * (LARGE_SEGMENT_BYTES / BLOCK_SIZE as u64)
+        >= MAX_BACKING_BLOCKS,
+    "64 MiB segments address the largest backing"
+);
+
 /// Selects the largest supported segment size that meets a 1..=100 percent logical fill target.
 /// `raw_bytes` is declared capacity, not free space on the host filesystem. No backing is opened.
 pub fn plan_format(
@@ -44,8 +56,9 @@ pub fn plan_format(
         ));
     }
     let mut best = 0;
-    for mib in [32_u64, 16, 8] {
-        let segment_bytes = mib << 20;
+    let large = raw_bytes > LARGE_SEGMENT_MINIMUM_RAW_BYTES;
+    let sizes = [LARGE_SEGMENT_BYTES, 32 << 20, 16 << 20, 8 << 20];
+    for segment_bytes in sizes.into_iter().skip(usize::from(!large)) {
         let blocks = (segment_bytes / BLOCK_SIZE as u64) as u32;
         let volume_blocks = u32::try_from(logical).expect("validated against MAX_VOLUME_BLOCKS");
         let Ok(geometry) = Geometry::new(volume_blocks, raw, blocks) else {
@@ -179,14 +192,27 @@ mod tests {
                 expected_max_logical_fill: 100
             }
         );
+        // Above 2 TiB of backing the formatter tries 64 MiB segments first.
         assert_eq!(
-            plan_format(4 << 40, 6 << 40, 100).unwrap().segment_bytes,
+            plan_format(1 << 40, 2 << 40, 100).unwrap().segment_bytes,
             32 * MIB
         );
+        assert_eq!(
+            plan_format(4 << 40, 6 << 40, 100).unwrap().segment_bytes,
+            64 * MIB
+        );
+        // Only 64 MiB segments address the largest backing.
+        let largest = plan_format(
+            MAX_VOLUME_BLOCKS * BLOCK_SIZE as u64,
+            MAX_BACKING_BLOCKS * BLOCK_SIZE as u64,
+            1,
+        )
+        .unwrap();
+        assert_eq!(largest.segment_bytes, 64 * MIB);
         // The table can address 12 TiB at 32 MiB, but the tiny logical volume's default heap
         // cannot hold the segment state and the daemon working set. Extra raw bytes do not help.
         assert!(plan_format(128 * MIB, 12 << 40, 100).is_err());
-        // More physical segments than representable even at the largest candidate.
-        assert!(plan_format(4 << 40, 16 << 40, 1).is_err());
+        // A backing past the largest one is rejected.
+        assert!(plan_format(4 << 40, (16 << 40) + BLOCK_SIZE as u64, 1).is_err());
     }
 }
