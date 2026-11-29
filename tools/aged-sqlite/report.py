@@ -533,6 +533,30 @@ def run_list(sources: list[Source], runs: list[dict]) -> str:
     return "<h2>Runs in execution order</h2>" + "".join(parts)
 
 
+SETUP = """<h2 id="setup">Test setup: logical volumes on a RAM disk</h2>
+<p>Every stack runs on one brd RAM disk (<code>/dev/ram0</code>), set up by
+<code>tools/aged-sqlite/ram-lvm.sh</code>. Each stack gets exactly 9 GiB of raw space: a logical volume
+in volume group <code>bench</code>, or a thin pool, or dm-integrity on a logical volume. A filesystem, a
+thin pool or dm-integrity pays its own overhead from those 9 GiB. The NVMe disk of the host sees none
+of the benchmark's writes.</p>
+<ul>
+<li><b>ours: raw LV</b>: our daemon formats <code>/dev/bench/raw</code> and serves an 8 GiB device.</li>
+<li><b>ours: file on XFS or ext4 LV</b>: our daemon's backing is a file that fills XFS
+(<code>rmapbt=0,reflink=0</code> from 2026-11-29) or ext4 (<code>-m 0</code>) on its own LV.</li>
+<li><b>baseline: LVM thin</b>: an 8 GiB thin LV in a 9 GiB thin pool; <b>on dm-integrity</b>: the same
+pool on dm-integrity (journal mode, crc32c, 4 KiB sectors).</li>
+<li>Databases run on XFS, mounted with <code>discard</code>, on the device under test. fio writes the
+block device itself.</li>
+<li>CPUs: the daemon on 2-3 and the client on 0-1 (PostgreSQL on 0-1 and their SMT siblings 12-13),
+all Zen 5 cores; the harness on 4-11 (Zen 5c, another L3 cache).</li>
+</ul>
+<p><b>What this means for the numbers:</b> a RAM disk has no device latency, no flash translation layer
+and no write cache. So these results measure the software path: our daemon and ublk, dm-thin,
+dm-integrity and the filesystems. On an SSD, every write also waits for the device, so the time our
+software adds is a smaller part of each write, and the gaps between the stacks are likely smaller.
+This is an expectation; these runs do not measure it.</p>
+"""
+
 STYLE = """
 body{font:14px/1.4 system-ui,sans-serif;margin:24px;color:#222;max-width:1500px}
 table{border-collapse:collapse;margin:8px 0 24px}th,td{border:1px solid #ddd;padding:6px 10px;text-align:right}
@@ -557,7 +581,8 @@ def write(out: Path, sources: list[Source] | None = None) -> Path:
     compared = (f"<p>Versions: {', '.join(html.escape(v) for v in versions)}. Changes are against "
                 f"<b>{html.escape(versions[0])}</b> (vA): green is better, red is worse. In charts, "
                 f"{html.escape(versions[0])} is the dashed line and the pale bar.</p>") if len(versions) > 1 else ""
-    toc = " · ".join(f'<a href="#{html.escape(b)}">{html.escape(b)}</a>' for b in plan["benchmarks"])
+    toc = " · ".join([*(f'<a href="#{html.escape(b)}">{html.escape(b)}</a>' for b in plan["benchmarks"]),
+                      '<a href="#setup">test setup</a>'])
     page = (f"<!doctype html><meta charset=utf-8><title>Aged workload matrix</title><style>{STYLE}</style>"
             f"<h1>Aged workload matrix</h1>{provenance(sources, runs)}{environment(runs)}{compared}"
             f"<p>Each cell: median of the passing runs, min–max below; for one run, min–max of its "
@@ -565,7 +590,7 @@ def write(out: Path, sources: list[Source] | None = None) -> Path:
             f"run, except the whole-run cleaner totals. A unit is a YCSB operation or a 4 KiB fio write. "
             f"Write latency is UPDATE (YCSB A, B), READ_MODIFY_WRITE (YCSB F) or the write completion "
             f"(fio).</p><p>{toc}</p>{fill_curve(plan, cells, runs)}"
-            + "".join(section(b, plan, cells, runs) for b in plan["benchmarks"]) + run_list(sources, runs))
+            + "".join(section(b, plan, cells, runs) for b in plan["benchmarks"]) + run_list(sources, runs) + SETUP)
     target = out / "report.html"
     target.write_text(page)
     return target
