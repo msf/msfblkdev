@@ -561,7 +561,7 @@ fn equal_lsn_checkpoints_must_describe_one_checkpoint() -> io::Result<()> {
     let mut green = blue;
     green[5] = CheckpointSlot::Green as u8;
     green[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
-    let checksum = xxh3_64(&green);
+    let checksum = xxh3_64(&green[..DESCRIPTOR_CHECKSUM_OFFSET]) as u32;
     green[DESCRIPTOR_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
     file.write_all_at(&green, 0)?;
 
@@ -571,9 +571,9 @@ fn equal_lsn_checkpoints_must_describe_one_checkpoint() -> io::Result<()> {
     drop(volume);
 
     // The same LSN with a different table pointer is a conflict, not a fallback.
-    green[352] ^= 1;
+    green[348] ^= 1;
     green[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
-    let checksum = xxh3_64(&green);
+    let checksum = xxh3_64(&green[..DESCRIPTOR_CHECKSUM_OFFSET]) as u32;
     green[DESCRIPTOR_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
     file.write_all_at(&green, 0)?;
     assert_eq!(

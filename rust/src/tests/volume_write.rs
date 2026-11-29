@@ -238,9 +238,11 @@ fn write_block_appends_complete_raw_record_and_publishes_mapping() -> io::Result
             .iter()
             .all(|byte| *byte == 0)
     );
-    let stored_footer_checksum = read_u64(footer, FOOTER_CHECKSUM_OFFSET);
-    footer[FOOTER_CHECKSUM_OFFSET..].fill(0);
-    assert_eq!(xxh3_64(footer), stored_footer_checksum);
+    let stored_footer_checksum = read_u32(footer, FOOTER_CHECKSUM_OFFSET);
+    assert_eq!(
+        xxh3_64(&footer[..FOOTER_CHECKSUM_OFFSET]) as u32,
+        stored_footer_checksum
+    );
 
     assert_eq!(mapping_arrays(&volume)?.0, [0, payload_block]);
     assert_eq!(mapping_arrays(&volume)?.1, [0, expected_payload_checksum]);

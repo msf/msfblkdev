@@ -6,11 +6,16 @@ use super::{
 use crate::{BLOCK_SIZE, invalid_data, read_u32, read_u64};
 use std::io;
 
-const DIRECT_OFFSET: usize = 60;
+const BLOCKS_PER_SEGMENT_OFFSET: usize = 40;
+const HEAD_BOUNDARY_OFFSET: usize = 44;
+const DIRECT_OFFSET: usize = 52;
 const INDIRECT_OFFSET: usize = DIRECT_OFFSET + DIRECT_POINTERS * 4;
 const TABLE_COUNT_OFFSET: usize = INDIRECT_OFFSET + INDIRECT_POINTERS * 4;
 const TABLE_OFFSET: usize = TABLE_COUNT_OFFSET + 4;
-const PADDING_OFFSET: usize = TABLE_OFFSET + TABLE_POINTERS * 4;
+const _: () = assert!(
+    TABLE_OFFSET + TABLE_POINTERS * 4 == CHECKSUM_OFFSET,
+    "the table pointers fill the descriptor"
+);
 
 /// One of the two checkpoint descriptors, in backing blocks 0 and 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,9 +143,9 @@ impl CheckpointDescriptor {
         bytes[20..24].copy_from_slice(&self.volume_blocks.to_le_bytes());
         bytes[24..32].copy_from_slice(&self.backing_blocks.to_le_bytes());
         bytes[32..40].copy_from_slice(&self.checkpoint_lsn.to_le_bytes());
-        bytes[48..52].copy_from_slice(&self.blocks_per_segment.to_le_bytes());
-        bytes[52..56].copy_from_slice(&self.head_boundary[0].to_le_bytes());
-        bytes[56..60].copy_from_slice(&self.head_boundary[1].to_le_bytes());
+        bytes[BLOCKS_PER_SEGMENT_OFFSET..HEAD_BOUNDARY_OFFSET]
+            .copy_from_slice(&self.blocks_per_segment.to_le_bytes());
+        encode_u32s(&mut bytes[HEAD_BOUNDARY_OFFSET..], &self.head_boundary);
         encode_u32s(&mut bytes[DIRECT_OFFSET..], &self.direct_pages);
         encode_u32s(&mut bytes[INDIRECT_OFFSET..], &self.indirect_pages);
         let geometry = self.geometry()?;
@@ -157,23 +162,22 @@ impl CheckpointDescriptor {
             return Err(invalid_data("checkpoint slot or block size mismatch"));
         }
         require_zero(&bytes[6..8], "descriptor padding")?;
-        require_zero(&bytes[40..48], "descriptor padding")?;
-        require_zero(
-            &bytes[PADDING_OFFSET..CHECKSUM_OFFSET],
-            "descriptor padding",
-        )?;
         let mut descriptor = Self {
             slot,
             volume_id: read_u64(bytes, 8),
             volume_blocks: read_u32(bytes, 20),
             backing_blocks: read_u64(bytes, 24),
             checkpoint_lsn: read_u64(bytes, 32),
-            blocks_per_segment: read_u32(bytes, 48),
-            head_boundary: [read_u32(bytes, 52), read_u32(bytes, 56)],
+            blocks_per_segment: read_u32(bytes, BLOCKS_PER_SEGMENT_OFFSET),
+            head_boundary: [0; 2],
             direct_pages: [0; DIRECT_POINTERS],
             indirect_pages: [0; INDIRECT_POINTERS],
             table_pages: [0; TABLE_POINTERS],
         };
+        decode_u32s(
+            &bytes[HEAD_BOUNDARY_OFFSET..],
+            &mut descriptor.head_boundary,
+        );
         decode_u32s(&bytes[DIRECT_OFFSET..], &mut descriptor.direct_pages);
         decode_u32s(&bytes[INDIRECT_OFFSET..], &mut descriptor.indirect_pages);
         decode_u32s(&bytes[TABLE_OFFSET..], &mut descriptor.table_pages);
@@ -252,22 +256,18 @@ mod tests {
         assert_eq!(read_u32(&bytes, 20), 32_768);
         assert_eq!(read_u64(&bytes, 24), 2 + 12 * 4096);
         assert_eq!(read_u64(&bytes, 32), 7);
-        assert!(bytes[40..48].iter().all(|byte| *byte == 0));
-        assert_eq!(read_u32(&bytes, 48), 4096);
-        assert_eq!(read_u32(&bytes, 52), 7);
-        assert_eq!(read_u32(&bytes, 56), 0);
-        assert_eq!(read_u32(&bytes, 60), 6);
-        assert!(bytes[64..316].iter().all(|byte| *byte == 0));
-        assert!(bytes[316..348].iter().all(|byte| *byte == 0));
-        assert_eq!(read_u32(&bytes, 348), 1);
-        assert_eq!(read_u32(&bytes, 352), 7);
-        assert!(bytes[356..4072].iter().all(|byte| *byte == 0));
-        assert!(bytes[4072..4088].iter().all(|byte| *byte == 0));
-        let mut independent = bytes;
-        independent[4088..].fill(0);
+        assert_eq!(read_u32(&bytes, 40), 4096);
+        assert_eq!(read_u32(&bytes, 44), 7);
+        assert_eq!(read_u32(&bytes, 48), 0);
+        assert_eq!(read_u32(&bytes, 52), 6);
+        assert!(bytes[56..308].iter().all(|byte| *byte == 0));
+        assert!(bytes[308..344].iter().all(|byte| *byte == 0));
+        assert_eq!(read_u32(&bytes, 344), 1);
+        assert_eq!(read_u32(&bytes, 348), 7);
+        assert!(bytes[352..4092].iter().all(|byte| *byte == 0));
         assert_eq!(
-            read_u64(&bytes, 4088),
-            xxhash_rust::xxh3::xxh3_64(&independent)
+            read_u32(&bytes, 4092),
+            xxhash_rust::xxh3::xxh3_64(&bytes[..4092]) as u32
         );
         assert_eq!(
             CheckpointDescriptor::decode(&bytes, CheckpointSlot::Blue).unwrap(),
@@ -292,18 +292,18 @@ mod tests {
             (6, 1),
             (16, 1),
             (32, 0),
-            (40, 1),
-            (49, 0),
-            (52, 0),
+            (41, 0),
+            (42, 1),
+            (44, 0),
+            (44, 1),
+            (48, 1),
             (52, 1),
-            (56, 1),
-            (60, 1),
-            (64, 6),
-            (316, 6),
-            (348, 2),
-            (356, 6),
+            (56, 6),
+            (308, 6),
+            (344, 2),
+            (352, 6),
             (4072, 1),
-            (4087, 1),
+            (4091, 1),
         ] {
             let mut bytes = original;
             bytes[offset] = value;
@@ -314,7 +314,7 @@ mod tests {
             );
         }
         // A pointer past the segment area, a boundary in the partial tail, and a lower bound.
-        for (offset, value) in [(60_usize, 2 + 12 * 4096_u32), (52, 2 + 12 * 4096), (352, 1)] {
+        for (offset, value) in [(52_usize, 2 + 12 * 4096_u32), (44, 2 + 12 * 4096), (348, 1)] {
             let mut bytes = original;
             bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
             seal_block(&mut bytes);

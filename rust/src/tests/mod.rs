@@ -13,9 +13,9 @@ const FOOTER_MAGIC: &[u8; 4] = b"VBLF";
 const RECORD_KIND_WRITE: u8 = 1;
 const FOOTER_LBA_OFFSET: usize = 32;
 const FOOTER_PAYLOAD_CHECKSUM_OFFSET: usize = 1384;
-const FOOTER_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 8;
+const FOOTER_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 4;
 const CHECKPOINT_MAGIC: &[u8; 4] = b"VBLC";
-const DESCRIPTOR_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 8;
+const DESCRIPTOR_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 4;
 /// The smallest segment the tests use: a link slot plus seven writable blocks.
 const TINY_SEGMENT_BLOCKS: u32 = 8;
 /// A segment large enough for the 339-block probing window plus stale-tail fixtures.
@@ -362,7 +362,7 @@ fn write_raw_record_payloads(
         );
         file.write_all_at(&payload, u64::from(payload_block) * BLOCK_SIZE as u64)?;
     }
-    let footer_checksum = xxh3_64(&footer);
+    let footer_checksum = xxh3_64(&footer[..FOOTER_CHECKSUM_OFFSET]) as u32;
     footer[FOOTER_CHECKSUM_OFFSET..].copy_from_slice(&footer_checksum.to_le_bytes());
     file.write_all_at(&footer, u64::from(footer_block) * BLOCK_SIZE as u64)?;
     Ok(footer)
@@ -390,15 +390,16 @@ fn formatted_volume_id(backing: &TemporaryBacking) -> io::Result<u64> {
 
 fn seal_raw_footer(footer: &mut [u8; BLOCK_SIZE]) {
     footer[FOOTER_CHECKSUM_OFFSET..].fill(0);
-    let checksum = xxh3_64(footer);
+    let checksum = xxh3_64(&footer[..FOOTER_CHECKSUM_OFFSET]) as u32;
     footer[FOOTER_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
 }
 
 fn assert_raw_footer_checksum_valid(footer: &[u8; BLOCK_SIZE]) {
-    let stored_checksum = read_u64(footer, FOOTER_CHECKSUM_OFFSET);
-    let mut checksummed = *footer;
-    checksummed[FOOTER_CHECKSUM_OFFSET..].fill(0);
-    assert_eq!(xxh3_64(&checksummed), stored_checksum);
+    let stored_checksum = read_u32(footer, FOOTER_CHECKSUM_OFFSET);
+    assert_eq!(
+        xxh3_64(&footer[..FOOTER_CHECKSUM_OFFSET]) as u32,
+        stored_checksum
+    );
 }
 
 fn raw_footer(

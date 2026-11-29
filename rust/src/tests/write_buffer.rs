@@ -169,9 +169,11 @@ fn enospc_is_returned_by_the_offending_write_not_a_later_flush() -> io::Result<(
 
 #[test]
 fn checkpoint_index_round_trips_across_direct_pages() -> io::Result<()> {
-    // More than 1008 mapping pages requires a second direct index page.
+    // More mapping pages than one direct index page holds requires a second direct page.
     let backing = TemporaryBacking::new()?;
-    let volume_blocks = 336 * 1008 + 1;
+    let volume_blocks = crate::mapping_cache::ENTRIES_PER_PAGE as u32
+        * crate::format_v5::geometry::INDEX_CHILDREN as u32
+        + 1;
     format_segments(&backing, volume_blocks, 8, 64)?;
 
     let writes = [(0_u32, 0xa5_u8), (1000, 0x5a), (volume_blocks - 1, 0xc3)];

@@ -219,8 +219,8 @@ mod tests {
         assert_eq!(index.dirty_direct_pages().collect::<Vec<_>>(), [0, 77]);
         assert_eq!(index.dirty_indirect_pages().count(), 0);
         let page = index.encode_direct(header(RecordKind::MappingDirectIndexPage, 1), 77);
-        assert_eq!(page.child_blocks[403], 9);
-        assert_eq!(page.child_blocks[404], 0);
+        assert_eq!(page.child_blocks[18], 9);
+        assert_eq!(page.child_blocks[19], 0);
         let mut bytes = [0; 4096];
         page.encode(geometry, &mut bytes).unwrap();
         assert_eq!(index.direct_page_written(77, 2 + 2048), 0);

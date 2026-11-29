@@ -7,8 +7,13 @@ use crate::{BLOCK_SIZE, invalid_data, read_u32, read_u64};
 use std::io;
 
 const PAGE_ID_OFFSET: usize = 32;
-const SEAL_LSN_OFFSET: usize = 40;
+const SEAL_LSN_OFFSET: usize = 36;
 const FLAGS_OFFSET: usize = SEAL_LSN_OFFSET + TABLE_ENTRIES * 8;
+const UNUSED_OFFSET: usize = FLAGS_OFFSET + TABLE_ENTRIES;
+const _: () = assert!(
+    UNUSED_OFFSET <= BODY_END && BODY_END - UNUSED_OFFSET < 9,
+    "the entries fill the body"
+);
 const STATE_MASK: u8 = 0x07;
 const RESERVED_MASK: u8 = 0x78;
 const HEAD_MASK: u8 = 0x80;
@@ -217,9 +222,8 @@ impl SegmentTablePage {
         {
             return Err(invalid_data("segment table page identity mismatch"));
         }
-        require_zero(&bytes[36..40], "segment table page padding")?;
         require_zero(
-            &bytes[FLAGS_OFFSET + TABLE_ENTRIES..BODY_END],
+            &bytes[UNUSED_OFFSET..BODY_END],
             "segment table page padding",
         )?;
         let mut page = Self::empty(header, expected.page_id);
@@ -238,7 +242,7 @@ mod tests {
     use crate::format_v5::NO_PREVIOUS_BOUNDARY;
 
     fn geometry() -> Geometry {
-        // 500 segments of 8 blocks: two table pages, the second holding 52 entries.
+        // 500 segments of 8 blocks: two table pages, the second holding 50 entries.
         Geometry::new(4096, 2 + 500 * 8, 8).unwrap()
     }
 
@@ -296,17 +300,16 @@ mod tests {
         let mut bytes = [0xff; BLOCK_SIZE];
         page.encode(expected.geometry, &mut bytes).unwrap();
         assert_eq!(bytes[5], 3);
-        assert_eq!(&bytes[32..40], &[0, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(read_u64(&bytes, 40 + 2 * 8), 17);
-        assert_eq!(read_u64(&bytes, 40 + 3 * 8), 40);
-        assert!(bytes[40 + 4 * 8..3624].iter().all(|byte| *byte == 0));
-        assert_eq!(&bytes[3624..3628], &[0x01, 0x81, 0x02, 0x03]);
-        assert!(bytes[3628..4072].iter().all(|byte| *byte == 0));
+        assert_eq!(&bytes[32..36], &[0, 0, 0, 0]);
+        assert_eq!(read_u64(&bytes, 36 + 2 * 8), 17);
+        assert_eq!(read_u64(&bytes, 36 + 3 * 8), 40);
+        assert!(bytes[36 + 4 * 8..3636].iter().all(|byte| *byte == 0));
+        assert_eq!(&bytes[3636..3640], &[0x01, 0x81, 0x02, 0x03]);
+        assert!(bytes[3640..4088].iter().all(|byte| *byte == 0));
         assert_eq!(
-            read_u64(&bytes, 4072),
-            xxhash_rust::xxh3::xxh3_64(&bytes[..40])
+            read_u32(&bytes, 4088),
+            xxhash_rust::xxh3::xxh3_64(&bytes[..36]) as u32
         );
-        assert!(bytes[4080..4088].iter().all(|byte| *byte == 0));
         assert_eq!(SegmentTablePage::decode(&bytes, &expected).unwrap(), page);
         assert_eq!(page.entry(3).unwrap(), SegmentEntry::pending_free(40));
     }
@@ -314,20 +317,20 @@ mod tests {
     #[test]
     fn last_partial_page_and_boundary_entries_round_trip() {
         let (mut page, mut expected) = fixture(1);
-        page.set(51, SegmentEntry::sealed(89));
+        page.set(49, SegmentEntry::sealed(89));
         let mut bytes = [0; BLOCK_SIZE];
         page.encode(expected.geometry, &mut bytes).unwrap();
-        assert_eq!(read_u64(&bytes, 40 + 51 * 8), 89);
-        assert_eq!(bytes[3624 + 51], 0x02);
+        assert_eq!(read_u64(&bytes, 36 + 49 * 8), 89);
+        assert_eq!(bytes[3636 + 49], 0x02);
         assert_eq!(SegmentTablePage::decode(&bytes, &expected).unwrap(), page);
-        page.set(52, SegmentEntry::sealed(89));
+        page.set(50, SegmentEntry::sealed(89));
         assert!(page.encode(expected.geometry, &mut bytes).is_err());
-        page.set(52, SegmentEntry::FREE);
-        page.set(447, SegmentEntry::sealed(1));
+        page.set(50, SegmentEntry::FREE);
+        page.set(449, SegmentEntry::sealed(1));
         assert!(page.encode(expected.geometry, &mut bytes).is_err());
         expected.page_id = 2;
         page.page_id = 2;
-        page.set(447, SegmentEntry::FREE);
+        page.set(449, SegmentEntry::FREE);
         assert!(page.encode(expected.geometry, &mut bytes).is_err());
     }
 
@@ -341,13 +344,14 @@ mod tests {
             (32, 1),
             (36, 1),
             (40, 1),
-            (40 + 2 * 8, 0),
-            (40 + 2 * 8, 91),
-            (3624, 0x04),
-            (3624, 0x08),
-            (3624 + 2, 0x82),
-            (3624 + 4, 0x02),
-            (4080, 1),
+            (36 + 2 * 8, 0),
+            (36 + 2 * 8, 91),
+            (3636, 0x04),
+            (3636, 0x08),
+            (3636 + 2, 0x82),
+            (3636 + 4, 0x02),
+            (4086, 1),
+            (4090, 1),
         ] {
             let mut bytes = original;
             bytes[offset] = value;

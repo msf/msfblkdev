@@ -6,10 +6,14 @@ use super::{
 use crate::{BLOCK_SIZE, MAX_BACKING_BLOCKS, invalid_data, read_u32, read_u64};
 use std::io;
 
-/// Ranges per `LbaDiscard`: (4072 - 40) / (4 + 4).
-pub(crate) const DISCARD_RANGES: usize = 504;
-const DISCARD_START_OFFSET: usize = 40;
+/// Ranges per `LbaDiscard`: (4088 - 32) / (4 + 4) (ADR-12).
+pub(crate) const DISCARD_RANGES: usize = 507;
+const DISCARD_START_OFFSET: usize = 32;
 const DISCARD_COUNT_OFFSET: usize = DISCARD_START_OFFSET + DISCARD_RANGES * 4;
+const _: () = assert!(
+    DISCARD_COUNT_OFFSET + DISCARD_RANGES * 4 == BODY_END,
+    "the ranges fill the body"
+);
 
 /// Closes the segment holding it and names the next segment of the same head. `header.kind`
 /// names the head.
@@ -120,6 +124,7 @@ impl BackingGrowth {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LbaDiscard {
     pub(crate) header: RecordHeader,
+    /// Ranges in use: the leading entries with a nonzero block count. Not stored on disk.
     pub(crate) range_count: u32,
     pub(crate) start_lbas: [u32; DISCARD_RANGES],
     pub(crate) block_counts: [u32; DISCARD_RANGES],
@@ -187,7 +192,6 @@ impl LbaDiscard {
     ) -> io::Result<()> {
         self.validate(geometry)?;
         self.header.encode(bytes);
-        bytes[32..36].copy_from_slice(&self.range_count.to_le_bytes());
         for index in 0..DISCARD_RANGES {
             let start = DISCARD_START_OFFSET + index * 4;
             let count = DISCARD_COUNT_OFFSET + index * 4;
@@ -203,13 +207,17 @@ impl LbaDiscard {
         if header.kind != RecordKind::LbaDiscard {
             return Err(invalid_data("expected discard record"));
         }
-        require_zero(&bytes[36..40], "discard padding")?;
         let mut discard = Self::empty(header);
-        discard.range_count = read_u32(bytes, 32);
         for index in 0..DISCARD_RANGES {
             discard.start_lbas[index] = read_u32(bytes, DISCARD_START_OFFSET + index * 4);
             discard.block_counts[index] = read_u32(bytes, DISCARD_COUNT_OFFSET + index * 4);
         }
+        let in_use = discard
+            .block_counts
+            .iter()
+            .take_while(|count| **count != 0)
+            .count();
+        discard.range_count = u32::try_from(in_use).expect("DISCARD_RANGES fits u32");
         discard.validate(geometry)?;
         Ok(discard)
     }
@@ -245,7 +253,7 @@ mod tests {
         link.encode(geometry, &mut bytes).unwrap();
         assert_eq!(bytes[5], 10);
         assert_eq!(read_u32(&bytes, 32), 4);
-        assert!(bytes[36..4072].iter().all(|byte| *byte == 0));
+        assert!(bytes[36..4088].iter().all(|byte| *byte == 0));
         let decoded = SegmentLink::decode(&bytes, geometry, 31).unwrap();
         assert_eq!(decoded, link);
         assert_eq!(decoded.head_id().unwrap(), HeadId::Relocation);
@@ -285,7 +293,7 @@ mod tests {
         assert_eq!(bytes[5], 5);
         assert_eq!(read_u64(&bytes, 32), 2 + 6 * 16);
         assert_eq!(read_u64(&bytes, 40), 2 + 9 * 16 + 5);
-        assert!(bytes[48..4072].iter().all(|byte| *byte == 0));
+        assert!(bytes[48..4088].iter().all(|byte| *byte == 0));
         assert_eq!(BackingGrowth::decode(&bytes, geometry, 31).unwrap(), growth);
         // The new bound lies outside the 40-byte header checksum; body damage must still fail.
         let mut damaged = bytes;
@@ -320,12 +328,10 @@ mod tests {
         let mut bytes = [0xff; BLOCK_SIZE];
         discard.encode(geometry, &mut bytes).unwrap();
         assert_eq!(bytes[5], 7);
-        assert_eq!(read_u32(&bytes, 32), 3);
-        assert_eq!(&bytes[36..40], &[0, 0, 0, 0]);
-        assert_eq!(read_u32(&bytes, 40 + 4), 999);
-        assert_eq!(read_u32(&bytes, 2056 + 8), 500);
-        assert!(bytes[40 + 12..2056].iter().all(|byte| *byte == 0));
-        assert!(bytes[2056 + 12..4072].iter().all(|byte| *byte == 0));
+        assert_eq!(read_u32(&bytes, 32 + 4), 999);
+        assert_eq!(read_u32(&bytes, 2060 + 8), 500);
+        assert!(bytes[32 + 12..2060].iter().all(|byte| *byte == 0));
+        assert!(bytes[2060 + 12..4088].iter().all(|byte| *byte == 0));
         let decoded = LbaDiscard::decode(&bytes, geometry, 31).unwrap();
         assert_eq!(decoded, discard);
         assert_eq!(
@@ -338,9 +344,10 @@ mod tests {
         }
         assert!(!full.push(0, 1));
         full.encode(geometry, &mut bytes).unwrap();
-        assert_eq!(read_u32(&bytes, 40 + 503 * 4), 503);
+        assert_eq!(read_u32(&bytes, 32 + 506 * 4), 506);
         assert_eq!(LbaDiscard::decode(&bytes, geometry, 31).unwrap(), full);
-        for (offset, value) in [(32, 0), (32, 4), (36, 1), (40 + 12, 1), (2056 + 12, 1)] {
+        // A zero count ends the ranges; a range after it, or a start without a count, is invalid.
+        for (offset, value) in [(2060, 0), (32 + 12, 1), (2060 + 16, 1), (2060 + 4, 0)] {
             let mut damaged = bytes;
             discard.encode(geometry, &mut damaged).unwrap();
             damaged[offset] = value;

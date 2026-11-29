@@ -3,7 +3,7 @@
 
 use crate::{BLOCK_SIZE, MAXIMUM_PAYLOAD_BLOCKS, invalid_data, read_u32, read_u64};
 use std::io;
-use xxhash_rust::xxh3::{Xxh3, xxh3_64};
+use xxhash_rust::xxh3::xxh3_64;
 
 pub(crate) mod budget;
 pub(crate) mod check;
@@ -37,14 +37,14 @@ pub(crate) use geometry::Geometry;
 pub(crate) const VERSION: u8 = 5;
 pub(crate) const RECORD_MAGIC: &[u8; 4] = b"VBLF";
 pub(crate) const DESCRIPTOR_MAGIC: &[u8; 4] = b"VBLC";
-/// Every 4 KiB metadata block ends with its XXH3-64 checksum.
-pub(crate) const CHECKSUM_OFFSET: usize = BLOCK_SIZE - size_of::<u64>();
-/// One-block metadata records carry an independent checksum over bytes 0..40 so that recovery can
-/// traverse a record whose body is damaged.
-pub(crate) const HEADER_CHECKSUM_OFFSET: usize = 4072;
-pub(crate) const HEADER_CHECKSUM_COVERAGE: usize = 40;
-pub(crate) const TRAILER_PADDING: std::ops::Range<usize> = 4080..CHECKSUM_OFFSET;
-/// Bytes 32..4072 of a one-block metadata record hold its kind-specific body.
+/// Every 4 KiB record block and descriptor ends with its 32-bit block checksum (ADR-12).
+pub(crate) const CHECKSUM_OFFSET: usize = BLOCK_SIZE - size_of::<u32>();
+/// One-block metadata records carry an independent checksum over their framing, so that recovery
+/// can traverse a record whose body is damaged.
+pub(crate) const HEADER_CHECKSUM_OFFSET: usize = CHECKSUM_OFFSET - size_of::<u32>();
+/// The framing of a metadata record: its header and one `u32` that identifies it within its kind.
+pub(crate) const HEADER_CHECKSUM_COVERAGE: usize = 36;
+/// Bytes 32..4088 of a one-block metadata record hold its kind-specific body.
 pub(crate) const BODY_END: usize = HEADER_CHECKSUM_OFFSET;
 /// Blocks 0 and 1 hold the two checkpoint descriptors; every segment starts at block 2 or later.
 pub(crate) const FIRST_SEGMENT_BLOCK: u32 = 2;
@@ -270,18 +270,21 @@ pub(crate) fn validate_block_checksum<'a>(
     if &block[..4] != magic || block[4] != VERSION {
         return Err(invalid_data("metadata magic or format version mismatch"));
     }
-    if read_u64(block, CHECKSUM_OFFSET) != block_checksum(block) {
+    if read_u32(block, CHECKSUM_OFFSET) != block_checksum(block) {
         return Err(invalid_data("metadata checksum mismatch"));
     }
     Ok(block)
 }
 
-/// XXH3-64 over the complete block with its final checksum field zeroed (inherited from format 3).
-pub(crate) fn block_checksum(bytes: &[u8; BLOCK_SIZE]) -> u64 {
-    let mut hasher = Xxh3::new();
-    hasher.update(&bytes[..CHECKSUM_OFFSET]);
-    hasher.update(&[0; size_of::<u64>()]);
-    hasher.digest()
+/// The low 32 bits of XXH3-64 over `bytes`. Every format-5 checksum uses it (ADR-12).
+pub(crate) fn checksum32(bytes: &[u8]) -> u32 {
+    // Truncation keeps the low 32 bits on purpose.
+    xxh3_64(bytes) as u32
+}
+
+/// The block checksum: covers every byte before it.
+pub(crate) fn block_checksum(bytes: &[u8; BLOCK_SIZE]) -> u32 {
+    checksum32(&bytes[..CHECKSUM_OFFSET])
 }
 
 pub(crate) fn seal_block(bytes: &mut [u8; BLOCK_SIZE]) {
@@ -289,12 +292,10 @@ pub(crate) fn seal_block(bytes: &mut [u8; BLOCK_SIZE]) {
     bytes[CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
 }
 
-/// Seals a one-block metadata record: independent header checksum, zero padding, block checksum.
+/// Seals a one-block metadata record: the independent header checksum, then the block checksum.
 pub(crate) fn seal_metadata_record(bytes: &mut [u8; BLOCK_SIZE]) {
-    let header_checksum = xxh3_64(&bytes[..HEADER_CHECKSUM_COVERAGE]);
-    bytes[HEADER_CHECKSUM_OFFSET..TRAILER_PADDING.start]
-        .copy_from_slice(&header_checksum.to_le_bytes());
-    bytes[TRAILER_PADDING].fill(0);
+    let header_checksum = checksum32(&bytes[..HEADER_CHECKSUM_COVERAGE]);
+    bytes[HEADER_CHECKSUM_OFFSET..CHECKSUM_OFFSET].copy_from_slice(&header_checksum.to_le_bytes());
     seal_block(bytes);
 }
 
@@ -307,7 +308,7 @@ pub(crate) fn decode_metadata_framing(
     let bytes: &[u8; BLOCK_SIZE] = bytes
         .try_into()
         .map_err(|_| invalid_data("metadata record length"))?;
-    if read_u64(bytes, HEADER_CHECKSUM_OFFSET) != xxh3_64(&bytes[..HEADER_CHECKSUM_COVERAGE]) {
+    if read_u32(bytes, HEADER_CHECKSUM_OFFSET) != checksum32(&bytes[..HEADER_CHECKSUM_COVERAGE]) {
         return Err(invalid_data("metadata header checksum mismatch"));
     }
     let header = RecordHeader::decode_fields(bytes)?;
@@ -328,9 +329,6 @@ pub(crate) fn decode_metadata_record(
 ) -> io::Result<(RecordHeader, &[u8; BLOCK_SIZE])> {
     let header = decode_metadata_framing(bytes, geometry, volume_id)?;
     let block = validate_block_checksum(bytes, RECORD_MAGIC)?;
-    if block[TRAILER_PADDING].iter().any(|byte| *byte != 0) {
-        return Err(invalid_data("metadata trailer padding must be zero"));
-    }
     Ok((header, block))
 }
 
@@ -338,10 +336,10 @@ pub(crate) fn decode_metadata_record(
 pub(crate) mod test_support {
     use super::*;
 
-    /// Reseals a mutated metadata record. A mutation inside the trailer padding must survive,
+    /// Reseals a mutated metadata record. A mutation inside the header checksum must survive,
     /// so only the block checksum is recomputed for it.
     pub(crate) fn reseal_metadata(bytes: &mut [u8; BLOCK_SIZE], offset: usize) {
-        if TRAILER_PADDING.contains(&offset) {
+        if (HEADER_CHECKSUM_OFFSET..CHECKSUM_OFFSET).contains(&offset) {
             seal_block(bytes);
         } else {
             seal_metadata_record(bytes);
@@ -397,9 +395,8 @@ mod tests {
             assert_eq!(&bytes[24..28], &100_u32.to_le_bytes());
             assert_eq!(&bytes[28..32], &expected.boundary.to_le_bytes());
             assert!(bytes[32..CHECKSUM_OFFSET].iter().all(|byte| *byte == 0));
-            let mut independent = bytes;
-            independent[CHECKSUM_OFFSET..].fill(0);
-            assert_eq!(read_u64(&bytes, CHECKSUM_OFFSET), xxh3_64(&independent));
+            // Independent of the codec: the low 32 bits of XXH3-64 over bytes 0..4092.
+            assert_eq!(read_u32(&bytes, 4092), xxh3_64(&bytes[..4092]) as u32);
             assert_eq!(RecordHeader::decode(&bytes).unwrap(), expected);
             assert_eq!(RecordKind::try_from(kind as u8).unwrap(), kind);
         }
@@ -520,15 +517,14 @@ mod tests {
         expected.encode(&mut bytes);
         bytes[32..36].copy_from_slice(&3_u32.to_le_bytes());
         seal_metadata_record(&mut bytes);
-        assert_eq!(read_u64(&bytes, 4072), xxh3_64(&bytes[..40]));
-        assert!(bytes[4080..4088].iter().all(|byte| *byte == 0));
+        assert_eq!(read_u32(&bytes, 4088), xxh3_64(&bytes[..36]) as u32);
         let (decoded, _) = decode_metadata_record(&bytes, geometry, expected.volume_id).unwrap();
         assert_eq!(decoded, expected);
         for offset in 0..BLOCK_SIZE {
             let mut damaged = bytes;
             damaged[offset] ^= 1;
             let framing = decode_metadata_framing(&damaged, geometry, expected.volume_id);
-            if offset < 40 || (4072..4080).contains(&offset) {
+            if offset < 36 || (4088..4092).contains(&offset) {
                 assert!(framing.is_err(), "framing byte {offset}");
             } else {
                 assert_eq!(framing.unwrap(), expected, "body byte {offset}");

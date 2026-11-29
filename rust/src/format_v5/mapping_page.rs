@@ -109,7 +109,6 @@ impl MappingPageRecord {
         }
         let page_id = read_u32(bytes, PAGE_ID_OFFSET);
         geometry.page_entries(page_id)?;
-        require_zero(&bytes[36..40], "mapping page padding")?;
         Ok((header, page_id))
     }
 
@@ -123,6 +122,10 @@ impl MappingPageRecord {
             return Err(invalid_data("mapping-page identity or LSN mismatch"));
         }
         require_zero(&bytes[36..40], "mapping page padding")?;
+        require_zero(
+            &bytes[PAYLOAD_CHECKSUM_OFFSET + ENTRIES_PER_PAGE * 8..super::BODY_END],
+            "mapping page padding",
+        )?;
         let mut entries = MappingEntries::zeroed();
         for index in 0..ENTRIES_PER_PAGE {
             entries.physical_addr[index] = read_u32(bytes, ADDRESS_OFFSET + index * 4);
@@ -185,12 +188,11 @@ mod tests {
         assert!(bytes[48..1384].iter().all(|byte| *byte == 0));
         assert_eq!(&bytes[1384..1392], &[8, 7, 6, 5, 4, 3, 2, 1]);
         assert_eq!(read_u64(&bytes, 1392), 9);
-        assert!(bytes[1400..4072].iter().all(|byte| *byte == 0));
+        assert!(bytes[1400..4088].iter().all(|byte| *byte == 0));
         assert_eq!(
-            read_u64(&bytes, 4072),
-            xxhash_rust::xxh3::xxh3_64(&bytes[..40])
+            read_u32(&bytes, 4088),
+            xxhash_rust::xxh3::xxh3_64(&bytes[..36]) as u32
         );
-        assert!(bytes[4080..4088].iter().all(|byte| *byte == 0));
         assert_eq!(
             MappingPageRecord::decode(&bytes, &expected).unwrap(),
             record
@@ -262,7 +264,7 @@ mod tests {
             let mut damaged = original;
             damaged[offset] ^= 1;
             let framing = MappingPageRecord::decode_framing(&damaged, expected.geometry, 17);
-            if offset < 40 || (4072..4080).contains(&offset) {
+            if offset < 36 || (4088..4092).contains(&offset) {
                 assert!(framing.is_err(), "framing byte {offset}");
             } else {
                 assert_eq!(framing.unwrap(), (record.header, 1), "body byte {offset}");

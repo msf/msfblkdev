@@ -170,7 +170,7 @@ fn open_reconstructs_empty_volume_and_requires_matching_roots() -> io::Result<()
     green[5] = CheckpointSlot::Green as u8;
     green[8] ^= 1;
     green[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
-    let checksum = xxh3_64(green);
+    let checksum = xxh3_64(&green[..DESCRIPTOR_CHECKSUM_OFFSET]) as u32;
     green[DESCRIPTOR_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
     file.write_all_at(green, 0)?;
     assert_eq!(
@@ -216,23 +216,23 @@ fn format_writes_valid_empty_checkpoint_roots() -> io::Result<()> {
         assert_eq!(read_u32(descriptor, 20), volume_blocks);
         assert_eq!(read_u64(descriptor, 24), backing_blocks);
         assert_eq!(read_u64(descriptor, 32), FORMAT_LSN);
-        assert!(descriptor[40..48].iter().all(|byte| *byte == 0));
-        assert_eq!(read_u32(descriptor, 48), blocks_per_segment);
-        assert_eq!(read_u32(descriptor, 52), 2);
-        assert_eq!(read_u32(descriptor, 56), 0);
-        assert!(descriptor[60..348].iter().all(|byte| *byte == 0));
-        assert_eq!(read_u32(descriptor, 348), 1);
-        assert_eq!(read_u32(descriptor, 352), 2);
+        assert_eq!(read_u32(descriptor, 40), blocks_per_segment);
+        assert_eq!(read_u32(descriptor, 44), 2);
+        assert_eq!(read_u32(descriptor, 48), 0);
+        assert!(descriptor[52..344].iter().all(|byte| *byte == 0));
+        assert_eq!(read_u32(descriptor, 344), 1);
+        assert_eq!(read_u32(descriptor, 348), 2);
         assert!(
-            descriptor[356..DESCRIPTOR_CHECKSUM_OFFSET]
+            descriptor[352..DESCRIPTOR_CHECKSUM_OFFSET]
                 .iter()
                 .all(|byte| *byte == 0)
         );
 
-        let expected_checksum = read_u64(descriptor, DESCRIPTOR_CHECKSUM_OFFSET);
-        let mut checksummed = descriptor.to_vec();
-        checksummed[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
-        assert_eq!(xxh3_64(&checksummed), expected_checksum);
+        let expected_checksum = read_u32(descriptor, DESCRIPTOR_CHECKSUM_OFFSET);
+        assert_eq!(
+            xxh3_64(&descriptor[..DESCRIPTOR_CHECKSUM_OFFSET]) as u32,
+            expected_checksum
+        );
     }
 
     // Format writes only the table page; stale bytes stay until open sanitizes both heads.
@@ -259,7 +259,7 @@ fn format_writes_valid_empty_checkpoint_roots() -> io::Result<()> {
     for descriptor in descriptors.as_chunks_mut::<BLOCK_SIZE>().0 {
         descriptor[6] = 1;
         descriptor[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
-        let checksum = xxh3_64(descriptor);
+        let checksum = xxh3_64(&descriptor[..DESCRIPTOR_CHECKSUM_OFFSET]) as u32;
         descriptor[DESCRIPTOR_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
     }
     OpenOptions::new()
@@ -274,16 +274,23 @@ fn format_writes_valid_empty_checkpoint_roots() -> io::Result<()> {
 }
 
 #[test]
-fn format_three_images_are_rejected_without_modification() -> io::Result<()> {
+fn format_three_and_four_images_are_rejected_without_modification() -> io::Result<()> {
+    for version in [3, 4] {
+        reject_earlier_format_without_modification(version)?;
+    }
+    Ok(())
+}
+
+fn reject_earlier_format_without_modification(version: u8) -> io::Result<()> {
     // A captured format-3 descriptor pair from v1.2.3 (green slot, then blue), sealed with the
-    // inherited full-block checksum. Only the version byte and layout differ from format 5.
+    // 64-bit full-block checksum that formats 3 and 4 use. The version byte alone must reject it.
     let backing = TemporaryBacking::new()?;
     backing.create_sized(64 * BLOCK_SIZE as u64)?;
     let file = OpenOptions::new().write(true).open(&backing.0)?;
     for slot in 0..2_u8 {
         let mut descriptor = [0; BLOCK_SIZE];
         descriptor[..4].copy_from_slice(b"VBLC");
-        descriptor[4] = 3;
+        descriptor[4] = version;
         descriptor[5] = slot;
         descriptor[8..16].copy_from_slice(&19_u64.to_le_bytes());
         descriptor[16..20].copy_from_slice(&4096_u32.to_le_bytes());
@@ -291,9 +298,8 @@ fn format_three_images_are_rejected_without_modification() -> io::Result<()> {
         descriptor[24..32].copy_from_slice(&64_u64.to_le_bytes());
         descriptor[40..44].copy_from_slice(&3_u32.to_le_bytes());
         descriptor[44..52].copy_from_slice(&xxh3_64(&[0; BLOCK_SIZE]).to_le_bytes());
-        descriptor[DESCRIPTOR_CHECKSUM_OFFSET..].fill(0);
         let checksum = xxh3_64(&descriptor);
-        descriptor[DESCRIPTOR_CHECKSUM_OFFSET..].copy_from_slice(&checksum.to_le_bytes());
+        descriptor[BLOCK_SIZE - 8..].copy_from_slice(&checksum.to_le_bytes());
         file.write_all_at(&descriptor, u64::from(slot) * BLOCK_SIZE as u64)?;
     }
     file.sync_all()?;

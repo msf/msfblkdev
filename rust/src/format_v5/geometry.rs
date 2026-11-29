@@ -3,16 +3,16 @@ use crate::mapping_cache::ENTRIES_PER_PAGE;
 use crate::{MAX_BACKING_BLOCKS, MAX_VOLUME_BLOCKS, invalid_data};
 use std::io;
 
-/// Child pointers per `MappingIndexPage`: (4072 - 40) / 4.
-pub(crate) const INDEX_CHILDREN: usize = 1008;
+/// Child pointers per index page: (4088 - 36) / 4 (ADR-12).
+pub(crate) const INDEX_CHILDREN: usize = 1013;
 /// Direct index pointers held by the descriptor.
 pub(crate) const DIRECT_POINTERS: usize = 64;
-/// Indirect index pointers held by the descriptor.
-pub(crate) const INDIRECT_POINTERS: usize = 8;
-/// Segments per `SegmentTablePage`: (4072 - 40) / (8 + 1).
-pub(crate) const TABLE_ENTRIES: usize = 448;
-/// Segment table pointers held by the descriptor.
-pub(crate) const TABLE_POINTERS: usize = 930;
+/// Indirect index pointers held by the descriptor: enough for the largest volume.
+pub(crate) const INDIRECT_POINTERS: usize = 9;
+/// Segments per `SegmentTablePage`: (4088 - 36) / (8 + 1), rounded down (ADR-12).
+pub(crate) const TABLE_ENTRIES: usize = 450;
+/// Segment table pointers held by the descriptor: (4092 - 348) / 4 (ADR-12).
+pub(crate) const TABLE_POINTERS: usize = 936;
 /// The largest mapping page count the tree can address.
 pub(crate) const MAX_MAPPING_PAGES: u64 =
     (DIRECT_POINTERS + INDIRECT_POINTERS * INDEX_CHILDREN) as u64 * INDEX_CHILDREN as u64;
@@ -239,15 +239,15 @@ mod tests {
         assert_eq!(example.table_slot(11), (0, 11));
         assert_eq!(example.table_children(0), 12);
 
-        // 4 TiB backing, 16 MiB segments: 262,143 segments and 586 table pages (ADR-08 text).
+        // 4 TiB backing, 16 MiB segments: 262,143 segments and 583 table pages.
         let large = Geometry::new(1 << 31, 1 << 30, 4096).unwrap();
         assert_eq!(large.segment_count, 262_143);
-        assert_eq!(large.table_pages, 586);
+        assert_eq!(large.table_pages, 583);
         assert_eq!(large.page_count, 6_391_321);
-        assert_eq!(large.direct_pages, 6_341);
+        assert_eq!(large.direct_pages, 6_310);
         assert_eq!(large.indirect_pages, 7);
-        assert_eq!(large.direct_children(6_340), 6_391_321 - 6_340 * 1008);
-        assert_eq!(large.indirect_children(6), 6_341 - 64 - 6 * 1008);
+        assert_eq!(large.direct_children(6_309), 6_391_321 - 6_309 * 1013);
+        assert_eq!(large.indirect_children(6), 6_310 - 64 - 6 * 1013);
         assert_eq!(
             large.direct_parent(64),
             DirectParent::Indirect {
@@ -256,13 +256,13 @@ mod tests {
             }
         );
         assert_eq!(
-            large.direct_parent(64 + 1008 * 6 + 3),
+            large.direct_parent(64 + 1013 * 6 + 3),
             DirectParent::Indirect {
                 indirect: 6,
                 slot: 3
             }
         );
-        assert_eq!(large.table_children(585), 262_143 - 585 * 448);
+        assert_eq!(large.table_children(582), 262_143 - 582 * 450);
         assert!(MAX_MAPPING_PAGES * ENTRIES_PER_PAGE as u64 >= MAX_VOLUME_BLOCKS);
     }
 

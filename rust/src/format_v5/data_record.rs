@@ -72,6 +72,10 @@ impl DataRecord {
     pub(crate) fn decode(bytes: &[u8], geometry: Geometry, volume_id: u64) -> io::Result<Self> {
         let header = RecordHeader::decode(bytes)?;
         header.validate(geometry, volume_id)?;
+        super::require_zero(
+            &bytes[PAYLOAD_CHECKSUM_OFFSET + MAXIMUM_PAYLOAD_BLOCKS * 8..super::CHECKSUM_OFFSET],
+            "data footer padding",
+        )?;
         let mut record = Self::empty(header);
         for index in 0..MAXIMUM_PAYLOAD_BLOCKS {
             record.lba_ids[index] = read_u32(bytes, LBA_OFFSET + index * 4);

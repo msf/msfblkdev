@@ -220,7 +220,7 @@ fn structure_blocks(path: &Path, view: &VolumeView) -> io::Result<Vec<(&'static 
     let descriptor = newest_descriptor(path)?;
     let geometry = descriptor.geometry()?;
     let index = descriptor.direct_pages[0];
-    let mapping = read_u32(&read_raw(path, index)?, 40);
+    let mapping = read_u32(&read_raw(path, index)?, 36);
     let page = read_raw(path, mapping)?;
     // A cold LBA: written once, so its payload sits in a sealed segment.
     let (lba, payload) = (HOT_BLOCKS..VOLUME_BLOCKS)
