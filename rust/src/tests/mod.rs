@@ -113,14 +113,19 @@ use xxhash_rust::xxh3::xxh3_64_with_seed;
 
 struct TemporaryBacking(PathBuf);
 
+/// Tests run on parallel threads, and two threads can read the same clock value. The counter
+/// keeps every path of this process distinct.
+static NEXT_BACKING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl TemporaryBacking {
     fn new() -> io::Result<Self> {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_nanos();
+        let sequence = NEXT_BACKING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(Self(std::env::temp_dir().join(format!(
-            "block-storage-{}-{nonce}",
+            "block-storage-{}-{nonce}-{sequence}",
             std::process::id()
         ))))
     }
