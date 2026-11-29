@@ -69,6 +69,12 @@ impl HeapBudget {
     }
 }
 
+/// Window buffers the default cleaner share holds at least. With two buffers the writer often
+/// waits for the cleaner's next read; with 508-block windows (ADR-12) that cost 14% of the time
+/// of a near-full write benchmark, and a third buffer removed it (2026-11-29, write_path_bench,
+/// 1 GiB logical on 1300 MiB raw, 2M random writes, 4 MiB buffer).
+const DEFAULT_PROPOSAL_BUFFERS: u64 = 3;
+
 /// Fixed-size cleaner storage derived from the segment size and the cleaner share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CleanerShape {
@@ -96,8 +102,17 @@ impl CleanerShape {
     }
 
     /// The smallest useful cleaner share: the scanner scratch and one window buffer.
+    #[cfg(test)]
     pub(crate) fn minimum_bytes(geometry: Geometry) -> u64 {
         Self::scanner_bytes(geometry) + Self::proposal_buffer_bytes(geometry)
+    }
+
+    /// The cleaner share when the caller sets none: the write buffer's size, and at least
+    /// `DEFAULT_PROPOSAL_BUFFERS` window buffers.
+    pub(crate) fn default_bytes(geometry: Geometry, write_buffer_bytes: u64) -> u64 {
+        let buffers = Self::scanner_bytes(geometry)
+            + DEFAULT_PROPOSAL_BUFFERS * Self::proposal_buffer_bytes(geometry);
+        write_buffer_bytes.max(buffers)
     }
 
     pub(crate) fn fit(geometry: Geometry, cleaner_bytes: u64) -> io::Result<Self> {
@@ -151,11 +166,11 @@ pub(crate) fn divide(
     supporting: SupportingState,
 ) -> io::Result<(HeapBudget, Sizing, CleanerShape)> {
     let total_bytes = options.total_bytes_for(logical_bytes);
-    // The cleaner share follows the write buffer but never drops below one window and one
-    // proposal buffer, so write-through configurations still open.
+    // The cleaner share follows the write buffer but never drops below a few window buffers, so
+    // write-through configurations still open and the cleaner reads ahead of the writer.
     let cleaner_bytes = options
         .cleaner_bytes
-        .unwrap_or(write_buffer_bytes.max(CleanerShape::minimum_bytes(geometry)));
+        .unwrap_or(CleanerShape::default_bytes(geometry, write_buffer_bytes));
     let cleaner = CleanerShape::fit(geometry, cleaner_bytes)?;
     let supporting_bytes = supporting.total();
     let committed = write_buffer_bytes + cleaner_bytes + supporting_bytes;
@@ -240,7 +255,13 @@ mod tests {
         assert_eq!(budget.total_bytes, 16 << 20);
         assert_eq!(budget.write_buffer_bytes, 4 << 20);
         assert_eq!(cleaner.window_blocks, 508);
-        assert_eq!(cleaner.proposal_buffers, 2);
+        // The default 4 MiB share holds only two 508-block buffers; the floor makes it three.
+        assert_eq!(cleaner.proposal_buffers, 3);
+        assert_eq!(
+            CleanerShape::default_bytes(geometry, 4 << 20),
+            508 * 4 + 3 * CleanerShape::proposal_buffer_bytes(geometry)
+        );
+        assert_eq!(CleanerShape::default_bytes(geometry, 16 << 20), 16 << 20);
         assert_eq!(budget.cleaner_bytes, cleaner.allocated_bytes(geometry));
         assert!(
             budget.cache_bytes <= budget.total_bytes - (4 << 20) - budget.cleaner_bytes - 159_000

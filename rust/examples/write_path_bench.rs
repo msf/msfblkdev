@@ -9,8 +9,8 @@
 //! ```
 //!
 //! An optional sixth argument sets the write buffer in KiB (the library default writes through,
-//! the daemon uses 4096). With `WRITE_PATH_STATS=1` the run prints its log, mapping and release
-//! statistics to stderr before close.
+//! the daemon uses 4096). With `WRITE_PATH_STATS=1` the run prints its log, mapping, release and
+//! reclaim statistics to stderr before close.
 use msfblk::{VolumeOpenOptions, format, open_live_with_options};
 use std::{env, fs::OpenOptions, io, os::unix::fs::OpenOptionsExt, path::Path};
 
@@ -91,6 +91,7 @@ fn write(
         eprintln!("{}", volume.log_writes().summary());
         eprintln!("{}", volume.mapping_stats().summary());
         eprintln!("{}", volume.release_stats().summary());
+        eprintln!("{}", volume.reclaim_stats().summary());
     }
     volume.close()
 }

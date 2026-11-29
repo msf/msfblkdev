@@ -340,11 +340,13 @@ entry_source_block: Box<[u32]>,
 | Window | 339 blocks | 508 blocks |
 | Entry | 24 B (enum) | 9 B (three arrays) |
 | One proposal buffer | 1,398,084 B | 2,087,436 B |
-| Buffers in the default 4 MiB cleaner share | 2 | 2 |
+| Default cleaner share with a 4 MiB write buffer | 4 MiB, 2 buffers | 6.3 MB, 3 buffers |
 
-The cleaner share follows the write buffer, so the cleaner's heap doesn't grow with the default
-4 MiB buffer. The spare bytes in that share fall from about 1.4 MB to about 17 KB. A test must
-require two buffers for the default share.
+The default cleaner share is the write buffer's size, but at least three window buffers. With
+two 508-block buffers the writer waited for the cleaner's next read much more often: a near-full
+write benchmark (1 GiB logical on 1300 MiB raw, 2M random writes, 4 MiB buffer, 2026-11-29) ran
+14% longer than v2.8. A third buffer removed the difference. The default heap therefore grows by
+about 2.1 MB.
 
 ### Other structures
 

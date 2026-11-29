@@ -276,7 +276,7 @@ pub(super) fn format_heap_fits(geometry: Geometry) -> io::Result<bool> {
     let cache = crate::mapping_cache::sizing::Sizing::for_capacity(min_slots)
         .map_err(|_| io::Error::other("cannot size mapping-cache slots"))?;
     let required = buffer_bytes
-        + buffer_bytes.max(CleanerShape::minimum_bytes(geometry))
+        + CleanerShape::default_bytes(geometry, buffer_bytes)
         + supporting.total()
         + cache.allocated_bytes as u64;
     Ok(required
