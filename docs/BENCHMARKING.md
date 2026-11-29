@@ -1315,9 +1315,16 @@ benchmark's writes.
 
 | Benchmark | Client | Unit | Default fill |
 |---|---|---|---|
-| `sqlite-a`, `sqlite-f` | go-ycsb with SQLite 3.51.3 (WAL, `synchronous=FULL`) | YCSB operation | 75% |
-| `rocksdb-a`, `rocksdb-f` | go-ycsb with RocksDB 9.11.2 (synced writes, no compression, 16 MiB block cache) | YCSB operation | 50% |
+| `sqlite-a`, `sqlite-a-zipf`, `sqlite-b`, `sqlite-f` | go-ycsb with SQLite 3.51.3 (WAL, `synchronous=FULL`) | YCSB operation | 75% |
+| `rocksdb-a`, `rocksdb-a-zipf`, `rocksdb-b`, `rocksdb-f` | go-ycsb with RocksDB 9.11.2 (synced writes, no compression, 16 MiB block cache) | YCSB operation | 50% |
 | `fio-uniform`, `fio-zipf` | fio, the v2.0 aged-fio profile: fill every LBA, then 4 KiB random writes at queue depth 32 with an fsync every 256 writes | 4 KiB write | 100% |
+| `fio-uniform-80`, `-90`, `-95` | the same fio profile on the leading 80%, 90% or 95% of the LBAs (`--client-fill`) | 4 KiB write | 80-95% |
+
+YCSB B is 95% reads and 5% updates. The `-zipf` benchmarks request keys with a Zipfian
+distribution (`requestdistribution=zipfian`), so a small set of keys is hot. go-ycsb's Zipfian key
+range includes one key past the loaded keys, so RocksDB can end with one key more than the load;
+the record-count check accepts it. E75 is not a matrix benchmark: its inserts grow the database past
+the 8 GiB device within a long run.
 
 Filesystem benchmarks run on SQLite's or RocksDB's filesystem, which is XFS in
 every variant. So against a baseline, the only difference is the layer below XFS: our engine and
@@ -1369,17 +1376,38 @@ The runner:
   (go-ycsb with SQLite or RocksDB inside, or fio) to CPUs 0 and 1. The harness, `msfblkctl` samples, `mkfs` and `sqlite3` run
   on CPUs 4 to 11 (Zen 5c, a separate L3 cache).
 - Keeps passing runs when you start it again on the same `--out` directory.
+- Waits between runs while `<out>/hold` exists. Create it to run short work, such as the unit
+  tests, between two runs; remove it to continue.
+- Records the daemon's and `msfblkctl`'s sha256 and the commit they were built from in
+  `matrix.json` (`--daemon-commit`; `make bench-aged-matrix` passes `git describe`). Copy the
+  binaries out of the worktree first, so a rebuild can't replace them during a matrix.
+
+One long run can replace several short repeats: `--repeats 1 --run-arg=--min-minutes=15
+--run-arg=--max-multiple=40` keeps each run going until it is steady and has aged for 15 minutes.
+Each window starts a new client process. Between the operations of two windows, the client starts
+and closes and the harness parses its latency output, so the daemon has some seconds without load.
+The report shows throughput over the operations and over each window's wall time.
 
 `report.html` has one section per benchmark: a table with a row per stack and a column per
-measure, and a bar chart per measure with a bar per stack. Under the bar charts, "How the runs evolve" has one
+measure, and a bar chart per measure with a bar per stack. Each section ends with the exact commands
+of one run per row, from its `run.log`, with one option on each line. fio uniform at two or more
+fills also gets a chart of each measure against the fill. Under the bar charts, "How the runs evolve" has one
 line per run: throughput and write p99 in 10 s buckets from the start of aging (YCSB: go-ycsb's
 per-second series; fio: `iostat` on `ublkbN`), and dead and free space from the `msfblkctl`
 snapshot after each phase, with links to every snapshot and to the closed backing's
 `msfblkctl info --segments`.
 
-To keep a matrix's results in Git, `tools/aged-sqlite/bundle.sh <matrix dir> docs/results/<name>`
-copies the small files (about 7 MB for 27 runs; no `perf.data`) and writes the report there. Each cell is the median of the passing
-repeats with the min–max range. A run's measures come from its last two windows. Daemon CPU is the
+To compare daemon versions, give the report one `LABEL=DIR` per matrix:
+`tools/aged-sqlite/report.py <out dir> --matrix v2.4=<dir> --matrix v2.8=<dir> [--matrix v2.8=<baselines dir>]`.
+A label can repeat to merge matrices of one version. Rows become (stack, version) for our stacks,
+and each cell of a later version shows its change against the first label. A baseline stack appears
+once, from the last matrix that ran it. In the time plots, each stack has one color and the first
+version is dashed.
+
+To keep results in Git, `tools/aged-sqlite/bundle.sh docs/results/<name> LABEL=<matrix dir> ...`
+copies the small files of each matrix (about 7 MB for 27 runs; no `perf.data`) and writes one report
+there. Each cell is the median of the passing runs with the min–max range; for a single run, the
+range is the spread of its two steady windows. A run's measures come from its last two windows. Daemon CPU is the
 daemon's user and system time per unit. Client CPU is the client's own CPU time per unit, from
 `wait4`. Neither includes kernel work for other tasks, such as dm-thin.
 
