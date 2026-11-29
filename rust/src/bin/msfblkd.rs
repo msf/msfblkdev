@@ -69,6 +69,9 @@ const CLEANER_WAKEUP_SLOT: u16 = 1;
 // tag indexes a request buffer.
 const TARGET_OP_TIMER: u32 = 1;
 const TARGET_OP_WAKEUP: u32 = 2;
+/// How often the queue loop logs `event=reclaim_sample`: often enough to follow free space
+/// through a benchmark window of about 40 s, rare enough to cost nothing.
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const DISCARD_GRANULARITY_BYTES: u32 = LOGICAL_BLOCK_BYTES;
 
 static SIGTERM_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -236,6 +239,8 @@ struct ServeConfig {
     inflight_memory_bytes: u64,
     write_buffer_bytes: u64,
     mapping_cache_bytes: Option<u64>,
+    /// Log bytes after which a checkpoint publishes; None keeps the engine default.
+    checkpoint_after_bytes: Option<u64>,
     /// Heap budget as parts per million of the logical volume (ADR-08 default 1%).
     heap_ppm: u32,
     /// Replaces the proportional heap total.
@@ -258,6 +263,7 @@ impl Default for ServeConfig {
             inflight_memory_bytes: DEFAULT_INFLIGHT_MEMORY_BYTES,
             write_buffer_bytes: msfblk::DEFAULT_FORMAT_WRITE_BUFFER_BYTES,
             mapping_cache_bytes: None,
+            checkpoint_after_bytes: None,
             heap_ppm: msfblk::DEFAULT_HEAP_PROPORTION_PPM,
             heap_bytes: None,
             cleaner_bytes: None,
@@ -323,7 +329,9 @@ impl ServeConfig {
             },
             growth_capacity_bytes: self.growth_capacity_bytes,
             backing_discard: self.backing_discard,
-            ..msfblk::VolumeOpenOptions::default()
+            checkpoint_after_bytes: self
+                .checkpoint_after_bytes
+                .unwrap_or(msfblk::VolumeOpenOptions::default().checkpoint_after_bytes),
         }
     }
 
@@ -361,7 +369,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> io::Result<CliCommand
         io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
-                "usage: {} serve <backing> <device-id> [--max-request-bytes N] [--inflight-memory-bytes N] [--write-buffer-bytes N] [--mapping-cache-bytes N] [--heap-ppm N] [--heap-bytes N] [--cleaner-bytes N] [--growth-capacity-bytes N] [--backing-discard off|punch] [--idle-wait-us N] [--max-maintenance-interval-ms N] | delete <device-id> | format <new-regular-file> --size-mib N --prealloc-mib N [--min-logical-fill-factor PERCENT] | format <block-device> --size-mib N --block-device [--min-logical-fill-factor PERCENT]",
+                "usage: {} serve <backing> <device-id> [--max-request-bytes N] [--inflight-memory-bytes N] [--write-buffer-bytes N] [--mapping-cache-bytes N] [--checkpoint-after-bytes N] [--heap-ppm N] [--heap-bytes N] [--cleaner-bytes N] [--growth-capacity-bytes N] [--backing-discard off|punch] [--idle-wait-us N] [--max-maintenance-interval-ms N] | delete <device-id> | format <new-regular-file> --size-mib N --prealloc-mib N [--min-logical-fill-factor PERCENT] | format <block-device> --size-mib N --block-device [--min-logical-fill-factor PERCENT]",
                 PathBuf::from(&program).display()
             ),
         )
@@ -490,6 +498,9 @@ fn parse_serve_config(
             }
             Some("--mapping-cache-bytes") => {
                 config.mapping_cache_bytes = Some(parse_bytes(&value)?);
+            }
+            Some("--checkpoint-after-bytes") => {
+                config.checkpoint_after_bytes = Some(parse_bytes(&value)?);
             }
             Some("--heap-ppm") => {
                 config.heap_ppm = u32::try_from(parse_bytes(&value)?).map_err(|_| usage())?;
@@ -953,6 +964,8 @@ struct Maintenance<'c> {
     growths: u64,
     stale_timers: u64,
     last_step: Option<MaintenanceStep>,
+    started: Instant,
+    last_sample: Instant,
 }
 
 impl<'c> Maintenance<'c> {
@@ -981,7 +994,37 @@ impl<'c> Maintenance<'c> {
             growths: 0,
             stale_timers: 0,
             last_step: None,
+            started: clock.now(),
+            last_sample: clock.now(),
         }
+    }
+
+    /// Logs the cleaning state once per `SAMPLE_INTERVAL`, so a run shows how free space and
+    /// cleaning evolve, not only the totals at shutdown. Ticks fire at least once per maximum
+    /// maintenance interval, so the samples are at most that late.
+    fn sample(&mut self, volume: &msfblk::Volume, now: Instant) {
+        if now.saturating_duration_since(self.last_sample) < SAMPLE_INTERVAL {
+            return;
+        }
+        self.last_sample = now;
+        let stats = volume.reclaim_stats();
+        let writes = volume.log_writes();
+        log_info!(
+            "event=reclaim_sample elapsed_ms={} free_segments={} active={} user_blocks={} relocation_blocks={} metadata_blocks={} segments_freed={} publications={} pressure_steps={} pressure_waits={} throttle_steps={} throttle_waits={} active_ticks={}",
+            now.saturating_duration_since(self.started).as_millis(),
+            volume.free_segments(),
+            u8::from(volume.active_cleaner()),
+            writes.user_payload_blocks,
+            writes.relocation_payload_blocks,
+            writes.metadata_blocks,
+            stats.segments_freed_total,
+            stats.barrier_publications,
+            stats.pressure_steps,
+            stats.pressure_waits,
+            stats.throttle_steps,
+            stats.throttle_waits,
+            self.active_ticks,
+        );
     }
 
     /// Arms the next timer: soon when maintenance has work or requests were just completed,
@@ -998,7 +1041,7 @@ impl<'c> Maintenance<'c> {
         let work_pending = volume.maintenance_ready()
             || !matches!(
                 self.last_step,
-                Some(MaintenanceStep::Idle | MaintenanceStep::Waiting | MaintenanceStep::Paced)
+                Some(MaintenanceStep::Idle | MaintenanceStep::Waiting)
             );
         let wait = if work_pending || !self.scheduler.idle(now) {
             self.scheduler.wait_hint(now)
@@ -1071,6 +1114,7 @@ impl<'c> Maintenance<'c> {
     /// far, so cleaning keeps pace with the writes instead of waiting until a write runs out of
     /// room.
     fn tick(&mut self, volume: &mut msfblk::Volume, now: Instant) -> Result<(), io::Error> {
+        self.sample(volume, now);
         let idle = self.scheduler.idle(now);
         let active = volume.active_cleaner();
         if !idle && !active && !self.scheduler.maintenance_due(now) {
@@ -1087,14 +1131,19 @@ impl<'c> Maintenance<'c> {
             (false, true) => self.active_ticks += 1,
             (false, false) => self.due_ticks += 1,
         }
-        // Active cleaning is paced to the writes; in an idle gap there are no writes to pace
-        // against, so idle maintenance applies whatever the cleaner has read.
-        let mode = if active && !idle {
+        // Once on, the active cleaner runs without stopping until free space reaches its stop
+        // threshold, in idle gaps too: it takes the emptiest victims, idle cleaning only those a
+        // quarter dead.
+        let mode = if active {
             SelectionMode::Active
         } else {
             SelectionMode::Idle
         };
-        let step = volume.maintain_for(mode, self.slice, self.clock);
+        // Under requests, one step per tick: a step copies at most one chunk, so a request waits
+        // for at most one chunk of cleaning. Writes that find the cleaner behind run more steps
+        // themselves (see `Volume::throttle_write`). Idle gaps get the whole slice.
+        let slice = if idle { self.slice } else { Duration::ZERO };
+        let step = volume.maintain_for(mode, slice, self.clock);
         let lateness = self.scheduler.maintained(now);
         if lateness > self.slice {
             log_debug!(
@@ -1196,6 +1245,13 @@ fn run_queue(
     }
     queue.wait_and_handle_io(|queue, tag, context| {
         if context.is_tgt_io() {
+            // Nothing is re-armed once the queue stops. libublk leaves the loop only when the
+            // submission queue is empty after the last command aborted, and a timer or poll
+            // pushed here would keep it non-empty; its completion would push the next one, and
+            // the queue would never exit (BUG-5).
+            if queue.is_stopping() {
+                return;
+            }
             let now = clock.now();
             let operation = UblkIOCtx::user_data_to_op(context.user_data());
             let rearm = match operation {
@@ -1257,6 +1313,9 @@ fn run_queue(
             if queue_error.is_none() {
                 queue_error = Some(ublk_error(error));
             }
+        }
+        if queue.is_stopping() {
+            return;
         }
         if let Err(error) = maintenance.request_completed(queue, clock.now()) {
             drain.queue_failed.store(true, Ordering::Release);

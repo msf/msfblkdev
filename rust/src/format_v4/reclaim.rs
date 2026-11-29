@@ -4,13 +4,42 @@
 //! proposal storage, so payload bytes are never copied between arenas. The writer side
 //! (`volume/reclaim.rs`) validates every proposal against the live state, appends accepted
 //! copies on the Relocation head and frees a victim only through two publications.
+//!
+//! # Cleaning strategy
+//!
+//! Cleaning has two modes. A third, pressure cleaning, is only the last resort for a write that
+//! does not fit.
+//!
+//! - **Idle** runs in gaps between requests. It takes old, mostly dead victims (cost-benefit,
+//!   `select`) and stops when half the log is free or no segment is a quarter dead.
+//! - **Active** turns on when free segments fall a few segments above the throttle floor
+//!   (`scheduler::ActiveWatermarks`) and runs until the stop threshold. It starts late on
+//!   purpose: the longer overwrites run first, the more dead blocks each victim holds. It takes
+//!   the emptiest victim.
+//!
+//! Every mode may spend the reserve, because one victim is cleaned at a time and user admission
+//! never takes the reserve (`Volume::can_start_victim`).
+//!
+//! Active cleaning gets the writer's time in two ways:
+//!
+//! - Between requests, the daemon runs one step per tick. A step copies at most one chunk
+//!   (`APPLY_CHUNK_PAYLOADS`), so a request waits behind at most one chunk.
+//! - Inside writes, as a write controller (`debt`). Each user block admitted while the active
+//!   cleaner runs adds the copies that keep free space level, `live / gain` for the current
+//!   victim, raised by a ramp as free space nears the throttle floor. Past one window of debt a
+//!   write runs one step without waiting (slowdown). Past four windows, or at the floor, it waits
+//!   for the cleaner (stop). Writes slow down gradually instead of meeting a wall.
+//!
+//! Freeing is batched: up to eight cleaned victims share one pair of checkpoints, and the
+//! checkpoint interval grows with the dirty mapping pages, so that checkpoints, which write every
+//! dirty page, stay a small part of the log's writes (`Volume::checkpoint_due`).
 use super::budget::CleanerShape;
 use crate::{AlignedBlock, BLOCK_SIZE};
 use std::io;
 
 pub(crate) mod active;
 pub(crate) mod cleaner;
-pub(crate) mod pace;
+pub(crate) mod debt;
 pub(crate) mod scanner;
 pub mod scheduler;
 pub(crate) mod select;
@@ -163,6 +192,10 @@ impl ProposalBuffer {
         self.entry_count += 1;
     }
 
+    pub(crate) fn payload_count(&self) -> usize {
+        self.payload_count
+    }
+
     /// Payload entries in LBA order, as the writer packs them.
     pub(crate) fn sorted_payloads(&self) -> impl Iterator<Item = Entry> + '_ {
         self.payload_order[..self.payload_count]
@@ -221,15 +254,17 @@ pub struct ReclaimStats {
     pub active_stalls: u64,
     /// Active steps that found no victim to start and paused the active cleaner.
     pub active_pauses: u64,
-    /// Active steps that held a scanned window back because the user writes had not yet earned
-    /// its copies.
-    pub active_paced: u64,
+    /// Steps a write ran, before taking a new block, because the active cleaner owed more than
+    /// one window of copies.
+    pub throttle_steps: u64,
+    /// Throttle steps that blocked on the cleaner's report.
+    pub throttle_waits: u64,
 }
 
 impl ReclaimStats {
     pub fn summary(&self) -> String {
         format!(
-            "reclaim_victims_selected={} reclaim_windows_scanned={} reclaim_scan_blocks_read={} reclaim_payloads_proposed={} reclaim_payloads_copied={} reclaim_payloads_stale={} reclaim_proposals_rejected_source={} reclaim_snapshots_copied={} reclaim_snapshots_dirtied={} reclaim_index_pages_dirtied={} reclaim_table_pages_dirtied={} reclaim_victims_pending={} reclaim_segments_released_without_scan={} reclaim_segments_freed={} reclaim_segments_freed_total={} reclaim_barrier_publications={} reclaim_discards_issued={} reclaim_discards_failed={} reclaim_payloads_corrupt={} reclaim_pressure_steps={} reclaim_pressure_waits={} reclaim_enospc_all_live={} reclaim_select_calls={} reclaim_active_stalls={} reclaim_active_pauses={} reclaim_active_paced={}",
+            "reclaim_victims_selected={} reclaim_windows_scanned={} reclaim_scan_blocks_read={} reclaim_payloads_proposed={} reclaim_payloads_copied={} reclaim_payloads_stale={} reclaim_proposals_rejected_source={} reclaim_snapshots_copied={} reclaim_snapshots_dirtied={} reclaim_index_pages_dirtied={} reclaim_table_pages_dirtied={} reclaim_victims_pending={} reclaim_segments_released_without_scan={} reclaim_segments_freed={} reclaim_segments_freed_total={} reclaim_barrier_publications={} reclaim_discards_issued={} reclaim_discards_failed={} reclaim_payloads_corrupt={} reclaim_pressure_steps={} reclaim_pressure_waits={} reclaim_enospc_all_live={} reclaim_select_calls={} reclaim_active_stalls={} reclaim_active_pauses={} reclaim_throttle_steps={} reclaim_throttle_waits={}",
             self.victims_selected,
             self.windows_scanned,
             self.scan_blocks_read,
@@ -255,7 +290,8 @@ impl ReclaimStats {
             self.select_calls,
             self.active_stalls,
             self.active_pauses,
-            self.active_paced,
+            self.throttle_steps,
+            self.throttle_waits,
         )
     }
 }

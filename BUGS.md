@@ -8,29 +8,25 @@ Each entry names the code sites, what is verified and what is inferred, and a pr
 
 ## BUG-5 The daemon sometimes ignores SIGTERM after a reopen
 
-Found 2026-11-28 during the v2.4–v2.7 validation on a raw NVMe LV. Status: open, not diagnosed.
+Found 2026-11-28 during the v2.4–v2.7 validation on a raw NVMe LV. Status: fixed on branch
+`bug-perf-2`.
 
-What happened (verified from the harness logs):
+What happened: after SIGTERM the daemon kept running with every thread asleep. The main thread
+joined the queue thread, and the queue thread waited in `io_uring_enter` inside libublk's
+`wait_and_handle_io`. It happened most after a reopen, while idle cleaning ran.
 
-- After the measured phases, `tools/aged-sqlite/run.py` restarts the daemon on the same backing
-  (the "daemon restart" check), then sends SIGTERM. In 2 of 8 runs the daemon did not exit:
-  v2.4 (`e786f99`) in `evidence/validate2-nvme-1795869657/v24a/run.log` ("daemon did not stop
-  after SIGTERM" after 5 minutes) and v2.7 (`9bba4d5`) in
-  `evidence/validate3-nvme-v27-1795870919/v27b`. A watcher then sent SIGKILL. The v2.5 and v2.6
-  runs (2 each) exited normally.
-- The hung v2.4 daemon had six threads, all sleeping (`S`): the two queue threads, the cleaner
-  thread (`block-storage-c`) and three `iou-wrk` workers. Nothing was busy.
-- The restarted daemon had only opened the volume (recovery, then the open-time summary lines in
-  `daemon-restart.stderr`); it served no I/O before SIGTERM.
+Cause (verified with a gdb backtrace of a hung daemon, and libublk 0.4.8 `src/io.rs`): libublk
+leaves its queue loop only when every ublk command has aborted *and* the submission queue is
+empty (`__wait_ios`). `ublk_submit_sqe_sync` only pushes an SQE. Our queue loop re-arms the
+maintenance timer after each tick, and arms a short timer after each request. When such an SQE
+was pushed in the same batch as the last abort, the loop submitted it and waited; the timer
+fired, the tick re-armed it, and the loop never exited. Frequent ticks, as in idle cleaning right
+after a reopen, made the race likely.
 
-Inferred, not checked: the shutdown signal does not reach a thread that is blocked waiting for
-work, for example the queue thread inside io_uring or the cleaner on its command channel, when
-SIGTERM arrives early after open. It is intermittent, so it is probably a race between open and the
-signal handler or the stop path.
-
-Next steps: reproduce with a loop of open, then SIGTERM after a short random delay, on a block
-device; capture `/proc/<pid>/task/*/stack` (needs root) or a `gdb` backtrace of every thread when it
-hangs.
+Fix: the queue loop no longer re-arms the timer or the cleaner poll, and arms no request timer,
+once `UblkQueue::is_stopping()`. Reproducer (`evidence/bug-perf-2/hang-repro.sh`: reopen an aged
+1 GiB tmpfs backing, SIGTERM after 0.2–1.5 s): 8 hangs in 100 iterations before the fix, 0 in 80
+after.
 
 ## BUG-PERF-2 Near a full log, background cleaning stops and every write cleans for itself
 

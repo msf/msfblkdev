@@ -20,33 +20,70 @@ const ACTIVE_STOP_PERCENT: u32 = 6;
 /// times its reaction time, an absolute amount, while 5% of a 2 TiB log is 100 GiB.
 const ACTIVE_START_CAP_BYTES: u64 = 2 << 30;
 const ACTIVE_STOP_CAP_BYTES: u64 = 3 << 30;
+/// Free segments above the throttle floor at which the active cleaner starts. Late on purpose:
+/// the longer user overwrites run before cleaning, the more dead blocks each victim holds. Write
+/// throttling, not headroom, keeps free space above the floor. On the 9 GiB test LV at 95% fill
+/// (BUG-PERF-2), starting 4 segments above the floor instead of at 5% of the log cut copies per
+/// user block from 4.6 to 3.4.
+const ACTIVE_START_HEADROOM_SEGMENTS: u32 = 4;
+/// Free segments between the start and the stop of the active cleaner, so that it does not turn
+/// on and off at one threshold.
+const ACTIVE_HYSTERESIS_SEGMENTS: u32 = 2;
+/// Most victims the cleaner empties before the checkpoints that free them. Each freed segment
+/// needs two checkpoints after its copies, and a checkpoint writes every dirty mapping page, so
+/// freeing victims one at a time cost 1.43 checkpoints per freed segment in the v2.5 fio run.
+const MAX_BATCH_VICTIMS: u32 = 8;
+/// A batch holds at most this fraction of the log's segments, so small logs free victims one at
+/// a time.
+const BATCH_LOG_DIVISOR: u32 = 32;
 
 /// Free-segment thresholds of the active cleaner: it starts when free segments fall below
-/// `start` and stops when they reach `stop`.
+/// `start`, stops when they reach `stop`, and throttles writes hardest at `floor`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ActiveWatermarks {
+    floor: u32,
     start: u32,
     stop: u32,
+    batch: u32,
 }
 
 impl ActiveWatermarks {
-    /// `start` stays above `victim_floor`, the free segments the active cleaner needs to start
-    /// a victim, so it can act as soon as it turns on. `stop` stays above `start`.
-    pub(crate) fn new(geometry: Geometry, victim_floor: u32) -> Self {
+    /// `floor` is the free space the throttle defends: the reserve plus two publications, so the
+    /// checkpoints that free a batch fit above the reserve. `start` is a few segments above it,
+    /// and at most 5% of the log; `stop` is a little above `start`.
+    pub(crate) fn new(geometry: Geometry, floor: u32) -> Self {
         let count = geometry.segment_count;
         let segment_bytes = u64::from(geometry.blocks_per_segment) * BLOCK_SIZE as u64;
         let start = percent_of(count, ACTIVE_START_PERCENT)
             .min(capped_segments(ACTIVE_START_CAP_BYTES, segment_bytes))
-            .max(victim_floor + 1);
+            .min(floor + ACTIVE_START_HEADROOM_SEGMENTS)
+            .max(floor + 1);
         let stop = percent_of(count, ACTIVE_STOP_PERCENT)
             .min(capped_segments(ACTIVE_STOP_CAP_BYTES, segment_bytes))
+            .min(start + ACTIVE_HYSTERESIS_SEGMENTS)
             .max(start + 1);
-        Self { start, stop }
+        let batch = (count / BATCH_LOG_DIVISOR).clamp(1, MAX_BATCH_VICTIMS);
+        Self {
+            floor,
+            start,
+            stop,
+            batch,
+        }
     }
 
     /// Free segments below which the active cleaner starts.
     pub(crate) fn start(self) -> u32 {
         self.start
+    }
+
+    /// Free segments at which write throttling is strongest.
+    pub(crate) fn floor(self) -> u32 {
+        self.floor
+    }
+
+    /// Victims to empty before freeing them with one pair of checkpoints.
+    pub(crate) fn batch_victims(self) -> u32 {
+        self.batch
     }
 
     /// Whether the active cleaner runs with `free_segments` allocatable, given whether it ran
@@ -229,46 +266,51 @@ mod tests {
     }
 
     #[test]
-    fn active_watermarks_are_percentages_of_the_log() {
-        // 287 segments: 5% is 14.35 and 6% is 17.22, both rounded up.
-        let watermarks = ActiveWatermarks::new(geometry(287), 8);
+    fn active_watermarks_start_a_few_segments_above_the_floor() {
+        // 287 segments, throttle floor 6: 5% would be 15, the headroom gives 10.
+        let watermarks = ActiveWatermarks::new(geometry(287), 6);
         assert_eq!(
             watermarks,
             ActiveWatermarks {
-                start: 15,
-                stop: 18
+                floor: 6,
+                start: 10,
+                stop: 12,
+                batch: 8
             }
         );
     }
 
     #[test]
-    fn active_watermarks_are_capped_on_large_logs() {
-        // 2 TiB of 32 MiB segments: 5% would be 100 GiB; the caps are 2 GiB and 3 GiB.
-        let watermarks = ActiveWatermarks::new(geometry(65_536), 8);
-        assert_eq!(
-            watermarks,
-            ActiveWatermarks {
-                start: 64,
-                stop: 96
-            }
-        );
+    fn active_watermarks_stay_within_five_percent_on_mid_sized_logs() {
+        // 120 segments: 5% is 6 and 6% is 8, below the floor plus its headroom.
+        let watermarks = ActiveWatermarks::new(geometry(120), 4);
+        assert_eq!((watermarks.start(), watermarks.stop), (6, 8));
+        assert_eq!(watermarks.batch_victims(), 3, "120 / 32");
     }
 
     #[test]
-    fn active_watermarks_stay_above_the_victim_floor_and_apart() {
-        // 12 segments: 5% and 6% both round up to 1, below a victim floor of 8.
+    fn active_watermarks_stay_above_the_floor_and_apart() {
+        // 12 segments: 5% and 6% both round up to 1, below a floor of 8. One victim per batch.
         let watermarks = ActiveWatermarks::new(geometry(12), 8);
-        assert_eq!(watermarks, ActiveWatermarks { start: 9, stop: 10 });
+        assert_eq!(
+            watermarks,
+            ActiveWatermarks {
+                floor: 8,
+                start: 9,
+                stop: 10,
+                batch: 1
+            }
+        );
     }
 
     #[test]
     fn active_cleaner_starts_below_start_and_stops_at_stop() {
-        let watermarks = ActiveWatermarks::new(geometry(287), 8);
-        assert!(!watermarks.active(false, 15), "at start: not yet");
-        assert!(watermarks.active(false, 14), "below start: on");
-        assert!(watermarks.active(true, 17), "between the two: stays on");
-        assert!(!watermarks.active(true, 18), "at stop: off");
-        assert!(!watermarks.active(false, 17), "between the two: stays off");
+        let watermarks = ActiveWatermarks::new(geometry(287), 6);
+        assert!(!watermarks.active(false, 10), "at start: not yet");
+        assert!(watermarks.active(false, 9), "below start: on");
+        assert!(watermarks.active(true, 11), "between the two: stays on");
+        assert!(!watermarks.active(true, 12), "at stop: off");
+        assert!(!watermarks.active(false, 11), "between the two: stays off");
     }
 
     #[test]

@@ -28,6 +28,15 @@ mod write;
 
 /// Limit buffer allocation to a quarter of the segment capacity, as format 3 did for its log.
 const WRITE_BUFFER_DEVICE_DIVISOR: u64 = 4;
+/// A checkpoint writes every dirty mapping page, however few blocks the log appended since the
+/// last one. The checkpoint interval therefore grows with the dirty set, so that checkpoints
+/// write at most one block per this many blocks the log appends. Under random writes every
+/// write dirties a page, and a fixed 64 MiB interval made checkpoints 1.7 blocks per user block
+/// at 95% fill (BUG-PERF-2).
+const CHECKPOINT_AMORTIZATION: u64 = 16;
+/// The interval grows to at most this many times `checkpoint_after_bytes`, which bounds the log
+/// that recovery replays.
+const CHECKPOINT_STRETCH: u64 = 16;
 
 pub struct Volume {
     pub(crate) backing: File,
@@ -324,6 +333,24 @@ impl Volume {
             checkpoint_failures: self.mapping.checkpoint_failures,
             recovery_passes: self.mapping.recovery.tail_passes,
         }
+    }
+
+    /// Whether appending `record_bytes` more would pass the checkpoint interval: the log appended
+    /// since the last checkpoint, against `CHECKPOINT_AMORTIZATION` times the dirty mapping pages,
+    /// at least `checkpoint_after_bytes` and at most `CHECKPOINT_STRETCH` times it.
+    pub(crate) fn checkpoint_due(&self, record_bytes: u64) -> bool {
+        let dirty_bytes = self.mapping.cache.dirty_count() as u64 * BLOCK_SIZE as u64;
+        let interval = dirty_bytes.saturating_mul(CHECKPOINT_AMORTIZATION).clamp(
+            self.checkpoint_after_bytes,
+            self.checkpoint_after_bytes
+                .saturating_mul(CHECKPOINT_STRETCH),
+        );
+        self.log.blocks_since_checkpoint * BLOCK_SIZE as u64 + record_bytes > interval
+    }
+
+    /// Segments the writer can allocate now. Cheap: no I/O and no walk of the segment table.
+    pub fn free_segments(&self) -> u32 {
+        self.log.segments.allocatable_count()
     }
 
     pub fn space_usage(&self) -> io::Result<SpaceUsage> {

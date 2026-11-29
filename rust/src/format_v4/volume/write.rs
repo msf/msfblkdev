@@ -119,6 +119,7 @@ impl Volume {
             self.write_buffer.store(lba, data);
             return Ok(());
         }
+        self.throttle_write()?;
         let mut reservation = Reservation::admit(
             &self.write_buffer.lbas,
             self.buffered_pages,
@@ -190,7 +191,6 @@ impl Volume {
         let payloads = self.write_buffer.len();
         let record_bytes =
             (payloads + payloads.div_ceil(MAXIMUM_PAYLOAD_BLOCKS)) as u64 * BLOCK_SIZE as u64;
-        let since_checkpoint = self.log.blocks_since_checkpoint * BLOCK_SIZE as u64;
         // Dirty pages this buffer does not touch: all dirty pages minus the touched ones that
         // are dirty. Counting from the buffer's side costs one lookup per touched page; walking
         // the cache cost one cache miss per resident slot on every release.
@@ -211,7 +211,7 @@ impl Volume {
         );
         let pressure =
             unrelated_dirty + self.buffered_pages > self.mapping.cache.snapshot().sizing.capacity;
-        if pressure || since_checkpoint + record_bytes > self.checkpoint_after_bytes {
+        if pressure || self.checkpoint_due(record_bytes) {
             self.mapping
                 .publish(&mut self.backing_io, &self.backing, &mut self.log)?;
             if pressure {

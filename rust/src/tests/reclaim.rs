@@ -1,7 +1,7 @@
 //! Raw reclamation through the cleaner thread: wraparound, release, stale sources, discard
 //! and growth.
 use super::*;
-use crate::format_v4::{reclaim::scheduler::ActiveWatermarks, segment_table::SegmentState};
+use crate::format_v4::segment_table::SegmentState;
 use crate::{BackingDiscard, MaintenanceStep, SelectionMode};
 use std::time::Duration;
 
@@ -844,6 +844,8 @@ fn victim_left_with_only_current_metadata_is_released_after_the_next_publication
 fn maintain_for_ends_its_slice_on_the_injected_clock() -> io::Result<()> {
     let backing = wrap_fixture(128)?;
     let mut volume = open_live_with_options(&backing.0, options(8))?;
+    // The writes build the log under test; they must not clean it.
+    volume.unthrottle_writes();
     // Three full overwrites empty the first segments, so freeing publications are due.
     for pass in 1..=3 {
         for lba in 0..128 {
@@ -880,9 +882,9 @@ fn active_cleaner_runs_from_the_start_to_the_stop_threshold() -> io::Result<()> 
     let backing = TemporaryBacking::new()?;
     format_segments(&backing, 128, 40, WRAP_SEGMENT_BLOCKS)?;
     let mut volume = open_live_with_options(&backing.0, options(8))?;
-    // No user writes drive these steps, so pacing would hold every window back.
-    volume.unpace_active_cleaner();
-    let watermarks = ActiveWatermarks::new(volume.log.geometry, volume.victim_floor());
+    // The writes build the log under test; they must not clean it.
+    volume.unthrottle_writes();
+    let watermarks = volume.active_watermarks();
     assert!(!volume.active_cleaner(), "a fresh log has room");
     let mut random = Random(0x9e37_79b9);
     let mut writes = 0;
@@ -940,8 +942,8 @@ fn active_cleaner_cleans_a_log_where_no_segment_is_a_quarter_dead() -> io::Resul
     format_segments(&backing, 1536, 40, WRAP_SEGMENT_BLOCKS)?;
     // A buffer of one segment packs each record into a whole segment: one footer and one link.
     let mut volume = open_live_with_options(&backing.0, options(64))?;
-    // No user writes drive these steps, so pacing would hold every window back.
-    volume.unpace_active_cleaner();
+    // The writes build the log under test; they must not clean it.
+    volume.unthrottle_writes();
     for lba in 0..1536 {
         volume.write_block(lba, &value(lba))?;
     }
@@ -1001,16 +1003,16 @@ fn active_cleaner_cleans_a_log_where_no_segment_is_a_quarter_dead() -> io::Resul
 /// cleaner stalls after one window of victims, and one segment of user writes lets it try again.
 #[test]
 fn active_cleaner_stalls_without_net_gain_until_a_segment_of_user_writes() -> io::Result<()> {
-    // 400 segments of 64 blocks: the latch starts below 20 free segments; this fill leaves 15.
-    const VOLUME_BLOCKS: u32 = 23_000;
+    // 400 segments of 64 blocks: the latch starts below 13 free segments; this fill leaves 11.
+    const VOLUME_BLOCKS: u32 = 23_250;
     // Bounded: one window is eight victims of a selection, a window and two publications each.
     const MAXIMUM_STEPS: usize = 1000;
     let backing = TemporaryBacking::new()?;
     format_segments(&backing, VOLUME_BLOCKS, 400, WRAP_SEGMENT_BLOCKS)?;
     // A buffer of one segment packs each record into a whole segment: one footer and one link.
     let mut volume = open_live_with_options(&backing.0, options(64))?;
-    // No user writes drive these steps, so pacing would hold every window back.
-    volume.unpace_active_cleaner();
+    // The writes build the log under test; they must not clean it.
+    volume.unthrottle_writes();
     for lba in 0..VOLUME_BLOCKS {
         volume.write_block(lba, &value(lba))?;
     }
@@ -1021,7 +1023,9 @@ fn active_cleaner_stalls_without_net_gain_until_a_segment_of_user_writes() -> io
     volume.flush()?;
     assert!(
         volume.active_cleaner(),
-        "the latch is on and nothing stalled yet"
+        "the latch is on and nothing stalled yet: {} free, {:?}",
+        volume.log.segments.allocatable_count(),
+        volume.active_watermarks()
     );
     for _ in 0..MAXIMUM_STEPS {
         if !volume.active_cleaner() {
@@ -1065,20 +1069,23 @@ fn active_cleaner_stalls_without_net_gain_until_a_segment_of_user_writes() -> io
     volume.close()
 }
 
-/// With the latch on but too little free space to start a victim above the reserve, an active
-/// step pauses the cleaner instead of scanning every segment on every tick. One segment of user
-/// writes ends the pause.
+/// Below the victim floor the active cleaner still starts victims: it may spend the reserve
+/// (BUG-PERF-2). Once it stops gaining or finds nothing to start, it pauses instead of scanning
+/// every segment on every tick, and one segment of user writes ends the pause.
 #[test]
-fn active_cleaner_pauses_when_no_victim_can_start() -> io::Result<()> {
+fn active_cleaner_starts_victims_below_the_victim_floor_then_pauses() -> io::Result<()> {
     // 400 segments of 64 blocks: this fill leaves fewer free segments than a victim start needs.
     const VOLUME_BLOCKS: u32 = 23_800;
-    // Bounded: publications for victims that await them, then the empty selection.
-    const MAXIMUM_STEPS: usize = 100;
+    // Bounded: a few victims of a selection, a window and two publications each, then the
+    // selection that finds nothing more to start.
+    const MAXIMUM_STEPS: usize = 1000;
     let backing = TemporaryBacking::new()?;
     format_segments(&backing, VOLUME_BLOCKS, 400, WRAP_SEGMENT_BLOCKS)?;
     let mut volume = open_live_with_options(&backing.0, options(64))?;
-    // No user writes drive these steps, so pacing would hold every window back.
-    volume.unpace_active_cleaner();
+    // The writes build the log under test; they must not clean it.
+    volume.unthrottle_writes();
+    // One victim at a time: the test counts the victims and pauses of single starts.
+    volume.unbatch_victims();
     for lba in 0..VOLUME_BLOCKS {
         volume.write_block(lba, &value(lba))?;
     }
@@ -1098,20 +1105,11 @@ fn active_cleaner_pauses_when_no_victim_can_start() -> io::Result<()> {
         }
     }
     assert_eq!(last, MaintenanceStep::Idle);
-    // The pause came from a victim that cannot start above the reserve, not from an empty log.
-    let selection = crate::format_v4::reclaim::select::select(
-        &volume.log,
-        SelectionMode::Active,
-        None,
-        volume.reserve.relocation_batch,
-    );
-    let crate::format_v4::reclaim::select::Selection::Victim(victim) = selection else {
-        panic!("expected a victim, got {selection:?}");
-    };
-    assert!(!volume.can_start_victim(victim, SelectionMode::Active));
     let stats = volume.reclaim_stats();
-    assert_eq!(stats.active_pauses, 1, "{stats:?}");
-    assert_eq!(stats.victims_selected, 0, "{stats:?}");
+    assert!(stats.victims_selected >= 1, "{stats:?}");
+    // The victims of a log this full gain little, so a window of them may stall the cleaner
+    // before it runs out of victims to start. Either way it stops once, for one segment.
+    assert_eq!(stats.active_pauses + stats.active_stalls, 1, "{stats:?}");
     assert!(!volume.active_cleaner(), "paused");
     for lba in 0..63 {
         volume.write_block(lba, &value(lba + 1))?;
@@ -1130,71 +1128,74 @@ fn active_cleaner_pauses_when_no_victim_can_start() -> io::Result<()> {
     volume.close()
 }
 
-/// Active copies wait for user writes to earn them: with the latch on and no writes, a scanned
-/// window is held back while the cleaner keeps reading; writes then let the next step apply it.
+/// Past the start threshold, writes alone keep the log almost out of pressure: with no
+/// maintenance call at all, each write that finds the active cleaner more than one window behind
+/// runs active steps first.
 #[test]
-fn active_copies_wait_for_user_writes_to_earn_them() -> io::Result<()> {
-    // Bounded: 40 segments of 64 blocks fill within this many single-block writes.
-    const MAXIMUM_WRITES: u32 = 40 * 64;
-    // Bounded: a selection, publications it waits for, and one window read.
-    const MAXIMUM_STEPS: usize = 100;
+fn writes_wait_for_the_active_cleaner_instead_of_cleaning_under_pressure() -> io::Result<()> {
+    // 15,000 live LBAs in 400 segments of 64 blocks: victims stay about 60% live, so cleaning
+    // copies, and the latch starts 20 free segments, well above the reserve. Four passes latch
+    // the cleaner and wrap the log.
+    const VOLUME_BLOCKS: u32 = 15_000;
+    const WRITES: u32 = VOLUME_BLOCKS * 4;
     let backing = TemporaryBacking::new()?;
-    format_segments(&backing, 128, 40, WRAP_SEGMENT_BLOCKS)?;
+    format_segments(&backing, VOLUME_BLOCKS, 400, WRAP_SEGMENT_BLOCKS)?;
     let mut volume = open_live_with_options(&backing.0, options(8))?;
+    for lba in 0..VOLUME_BLOCKS {
+        volume.write_block(lba, &value(lba))?;
+    }
     let mut random = Random(0x9e37_79b9);
-    let mut writes = 0;
-    while !volume.active_cleaner() {
-        writes += 1;
-        assert!(
-            writes <= MAXIMUM_WRITES,
-            "free space never fell to the start threshold"
-        );
-        volume.write_block(random.next() % 48, &value(writes))?;
-        if writes % 7 == 0 {
+    let mut latched = false;
+    for write in 1..=WRITES {
+        volume.write_block(random.next() % VOLUME_BLOCKS, &value(write))?;
+        if write % 7 == 0 {
             volume.flush()?;
         }
+        latched |= volume.log.segments.active_cleaner();
     }
-    let copied = volume.reclaim_stats().payloads_copied;
-    let mut paced = false;
-    for _ in 0..MAXIMUM_STEPS {
-        match volume.maintain(SelectionMode::Active)? {
-            MaintenanceStep::Paced => {
-                paced = true;
-                break;
-            }
-            MaintenanceStep::Waiting => {
-                assert!(volume.wait_for_cleaner(CLEANER_WAIT)?, "cleaner report");
-            }
-            MaintenanceStep::Idle => panic!("no victim to clean"),
-            _ => {}
-        }
-    }
-    assert!(paced, "a scanned window waited for user writes");
     let stats = volume.reclaim_stats();
-    assert_eq!(
-        stats.payloads_copied, copied,
-        "no copies without writes: {stats:?}"
+    assert!(latched, "free space fell to the start threshold");
+    assert!(stats.throttle_steps > 0, "{stats:?}");
+    assert!(stats.payloads_copied > 0, "{stats:?}");
+    // The slowdown zone does not wait for the cleaner thread's reads, so on a loaded host free
+    // space can touch the reserve and a write cleans for itself now and then. It must stay rare.
+    assert!(
+        stats.pressure_steps * 100 <= stats.throttle_steps,
+        "writes rarely clean for themselves: {stats:?}"
     );
-    assert!(stats.active_paced >= 1, "{stats:?}");
-    assert_eq!(
-        volume.maintain(SelectionMode::Active)?,
-        MaintenanceStep::Paced
-    );
-    // One segment of user writes earns credit. They go to LBAs never written before, so the
-    // held window's payloads stay live and its apply copies them.
-    for lba in 48..112 {
-        volume.write_block(lba, &value(10_000 + lba))?;
+    volume.close()
+}
+
+/// An idle log below the victim floor still compacts: idle cleaning may spend the reserve, so it
+/// starts victims that are a quarter dead and frees segments. It used to keep the reserve, and an
+/// idle log whose active cleaner had paused stayed at the floor until the next writes.
+#[test]
+fn idle_cleaning_compacts_a_log_below_the_victim_floor() -> io::Result<()> {
+    // 400 segments of 64 blocks; bounded drain steps as in the other idle tests.
+    const VOLUME_BLOCKS: u32 = 22_000;
+    const MAXIMUM_STEPS: usize = 5000;
+    let backing = TemporaryBacking::new()?;
+    format_segments(&backing, VOLUME_BLOCKS, 400, WRAP_SEGMENT_BLOCKS)?;
+    let mut volume = open_live_with_options(&backing.0, options(64))?;
+    // The writes build the log under test; they must not clean it.
+    volume.unthrottle_writes();
+    for lba in 0..VOLUME_BLOCKS {
+        volume.write_block(lba, &value(lba))?;
+    }
+    // Overwrite every other block of the oldest segments: they end half dead.
+    let mut lba = 0;
+    while volume.log.segments.allocatable_count() >= volume.victim_floor() {
+        volume.write_block(lba, &value(lba + 1))?;
+        lba += 2;
     }
     volume.flush()?;
-    assert_eq!(
-        volume.reclaim_stats().pressure_steps,
-        0,
-        "no write cleaned for itself"
-    );
-    assert_eq!(
-        volume.maintain(SelectionMode::Active)?,
-        MaintenanceStep::Applied
-    );
-    assert!(volume.reclaim_stats().payloads_copied > copied);
+    let before = volume.log.segments.allocatable_count();
+    assert!(before < volume.victim_floor(), "{before} free");
+    drain(&mut volume, SelectionMode::Idle, MAXIMUM_STEPS)?;
+    let stats = volume.reclaim_stats();
+    assert!(stats.victims_selected > 0, "{stats:?}");
+    assert_eq!(stats.pressure_steps, 0, "{stats:?}");
+    let after = volume.log.segments.allocatable_count();
+    assert!(after > before, "free segments {before} -> {after}");
     volume.close()
 }
