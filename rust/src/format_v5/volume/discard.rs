@@ -25,7 +25,9 @@ impl Volume {
         while start < end {
             let first_page = start / ENTRIES_PER_PAGE as u32;
             let last_page = ((end - 1) / ENTRIES_PER_PAGE as u32).min(first_page + capacity - 1);
-            let chunk_end = end.min((last_page + 1) * ENTRIES_PER_PAGE as u32);
+            // In u64: the end of the volume's last page can pass u32::MAX.
+            let page_end = (u64::from(last_page) + 1) * ENTRIES_PER_PAGE as u64;
+            let chunk_end = u32::try_from(u64::from(end).min(page_end)).expect("at most end");
             let result = self.discard_chunk(start, chunk_end - start, first_page..=last_page);
             self.latch(result)?;
             start = chunk_end;
@@ -90,11 +92,15 @@ impl Volume {
         #[cfg(any(test, feature = "test-failpoints"))]
         crate::pause_at_test_failpoint("discard-write-complete")?;
         for page_id in pages {
-            let first =
-                (lba.max(page_id * ENTRIES_PER_PAGE as u32) % ENTRIES_PER_PAGE as u32) as usize;
-            let last = ((lba + count - 1)
-                .min(page_id * ENTRIES_PER_PAGE as u32 + ENTRIES_PER_PAGE as u32 - 1)
-                % ENTRIES_PER_PAGE as u32) as usize;
+            let page_first = page_id * ENTRIES_PER_PAGE as u32;
+            let range_last = lba + count - 1;
+            let first = (lba.max(page_first) - page_first) as usize;
+            // Computed from the page's first LBA: its last LBA can pass u32::MAX.
+            let last = if range_last / ENTRIES_PER_PAGE as u32 == page_id {
+                (range_last - page_first) as usize
+            } else {
+                ENTRIES_PER_PAGE - 1
+            };
             let mut unmapped = [0_u32; ENTRIES_PER_PAGE];
             let applied = self.mapping.with_page(
                 &mut self.backing_io,

@@ -81,12 +81,10 @@ pub(crate) fn format_with_io(
     } else {
         options.blocks_per_segment
     };
-    let geometry = Geometry::new(
-        (volume_bytes / BLOCK_SIZE as u64) as u32,
-        backing_blocks,
-        blocks_per_segment,
-    )
-    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let volume_blocks = u32::try_from(volume_bytes / BLOCK_SIZE as u64)
+        .map_err(|_| invalid_input("volume exceeds the format's largest volume"))?;
+    let geometry = Geometry::new(volume_blocks, backing_blocks, blocks_per_segment)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     if u64::from(geometry.table_pages) + 1 > u64::from(blocks_per_segment) {
         return Err(invalid_input(
             "a segment must hold every table page plus its link",

@@ -47,7 +47,8 @@ pub fn plan_format(
     for mib in [32_u64, 16, 8] {
         let segment_bytes = mib << 20;
         let blocks = (segment_bytes / BLOCK_SIZE as u64) as u32;
-        let Ok(geometry) = Geometry::new(logical as u32, raw, blocks) else {
+        let volume_blocks = u32::try_from(logical).expect("validated against MAX_VOLUME_BLOCKS");
+        let Ok(geometry) = Geometry::new(volume_blocks, raw, blocks) else {
             continue;
         };
         let expected_max_logical_fill = expected_fill(geometry)?;

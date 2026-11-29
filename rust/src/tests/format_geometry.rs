@@ -345,3 +345,46 @@ fn planned_reserve_matches_what_open_live_reserves_with_default_serve_options() 
     }
     Ok(())
 }
+
+/// The largest volume (2^32 - 1 blocks) on a small thin backing: the last LBAs, whose mapping
+/// page ends past u32::MAX, write, discard and recover.
+#[test]
+fn largest_volume_writes_and_discards_its_last_lbas() -> io::Result<()> {
+    let backing = TemporaryBacking::new()?;
+    let layout = format_segments(&backing, u32::MAX, 16, 2048)?;
+    assert_eq!(layout.page_count, 8_488_078);
+    assert_eq!(layout.indirect_pages, 9);
+    let options = VolumeOpenOptions {
+        cache_budget_bytes: Some(
+            crate::CacheSizing::for_capacity(4).unwrap().allocated_bytes as u64,
+        ),
+        ..VolumeOpenOptions::default()
+    };
+    let last = u32::MAX - 1;
+    let mut volume = open_live_with_options(&backing.0, options)?;
+    for lba in [0, last - PAGE, last - 1, last] {
+        volume.write_block(lba, &[lba.to_le_bytes()[0] | 1; BLOCK_SIZE])?;
+    }
+    volume.flush()?;
+    // From inside the second-to-last page through the very last LBA.
+    volume.discard_blocks(last - PAGE, PAGE)?;
+    volume.close()?;
+    let mut reopened = open_live_with_options(&backing.0, options)?;
+    let mut bytes = [0xff; BLOCK_SIZE];
+    for (lba, expected) in [
+        (0, 1),
+        (last - PAGE, 0),
+        (last - 1, 0),
+        (last, last.to_le_bytes()[0] | 1),
+    ] {
+        reopened.read_block(lba, &mut bytes)?;
+        assert_eq!(bytes, [expected; BLOCK_SIZE], "LBA {lba}");
+    }
+    reopened.close()?;
+    // The offline check walks the last mapping page, whose LBA range ends at u32::MAX.
+    let mut findings = Vec::new();
+    let report = crate::check(&backing.0, &mut |finding| findings.push(finding.clone()))?;
+    assert!(findings.is_empty(), "{findings:#?}");
+    assert_eq!(report.errors, 0);
+    Ok(())
+}

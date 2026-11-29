@@ -50,7 +50,8 @@ const DESCRIPTOR_WRITE_COMPLETE_FAILPOINT: &str = "descriptor-write-complete";
 const DESCRIPTOR_FSYNC_COMPLETE_FAILPOINT: &str = "descriptor-fsync-complete";
 
 const BLOCK_SIZE: usize = 4096;
-const MAX_VOLUME_BLOCKS: u64 = 1 << 31;
+/// The largest volume: `volume_blocks` is a u32, so 2^32 - 1 blocks, 16 TiB minus 4 KiB (ADR-12).
+const MAX_VOLUME_BLOCKS: u64 = u32::MAX as u64;
 const MAX_BACKING_BLOCKS: u64 = u32::MAX as u64 + 1;
 /// The largest data record: 507 payloads, then the footer that names them (ADR-12).
 const MAXIMUM_RECORD_BLOCKS: u64 = 508;

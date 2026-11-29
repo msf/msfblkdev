@@ -21,6 +21,10 @@ pub(crate) const MIN_BLOCKS_PER_SEGMENT: u32 = 4;
 /// Two open heads and one segment to allocate.
 pub(crate) const MIN_SEGMENTS: u32 = 3;
 pub(crate) const MAX_SEGMENTS: u64 = (TABLE_POINTERS * TABLE_ENTRIES) as u64;
+const _: () = assert!(
+    MAX_MAPPING_PAGES * ENTRIES_PER_PAGE as u64 >= MAX_VOLUME_BLOCKS,
+    "the index tree covers the largest volume"
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Geometry {
@@ -56,8 +60,17 @@ impl Geometry {
         if segment_count > MAX_SEGMENTS {
             return Err(invalid_data("segment table cannot address every segment"));
         }
+        // Block numbers are u32, and code computes one past a segment's last block in u32.
+        if u64::from(FIRST_SEGMENT_BLOCK) + segment_count * u64::from(blocks_per_segment)
+            > u64::from(u32::MAX)
+        {
+            return Err(invalid_data("segment area ends past the last u32 block"));
+        }
         let page_count = u64::from(volume_blocks).div_ceil(ENTRIES_PER_PAGE as u64);
-        assert!(page_count <= MAX_MAPPING_PAGES, "index tree covers 8 TiB");
+        assert!(
+            page_count <= MAX_MAPPING_PAGES,
+            "the index tree covers the largest volume"
+        );
         let direct_pages = page_count.div_ceil(INDEX_CHILDREN as u64);
         let indirect_pages = direct_pages
             .saturating_sub(DIRECT_POINTERS as u64)
@@ -263,6 +276,16 @@ mod tests {
             }
         );
         assert_eq!(large.table_children(582), 262_143 - 582 * 450);
+
+        // The largest volume on the largest backing, with 64 MiB segments.
+        let largest = Geometry::new(u32::MAX, MAX_BACKING_BLOCKS, 16_384).unwrap();
+        assert_eq!(largest.segment_count, 262_143);
+        assert_eq!(largest.segment_area_end(), 2 + 262_143 * 16_384);
+        assert_eq!(largest.page_count, 8_488_078);
+        assert_eq!(largest.direct_pages, 8_380);
+        assert_eq!(largest.indirect_pages, 9);
+        assert_eq!(largest.page_entries(8_488_077).unwrap(), 333);
+        assert!(largest.contains_block(u32::MAX - 2 * 16_384));
         assert!(MAX_MAPPING_PAGES * ENTRIES_PER_PAGE as u64 >= MAX_VOLUME_BLOCKS);
     }
 
@@ -270,7 +293,8 @@ mod tests {
     fn geometry_rejects_bounds_and_growth_is_monotonic() {
         for (volume, backing, segment) in [
             (0, 100, 4),
-            ((1 << 31) + 1, 100, 4),
+            // 32 MiB segments cannot address a 16 TiB backing.
+            (1, MAX_BACKING_BLOCKS, 8192),
             (1, MAX_BACKING_BLOCKS + 1, 4),
             (1, 100, 3),
             (1, 2 + 2 * 4, 4),

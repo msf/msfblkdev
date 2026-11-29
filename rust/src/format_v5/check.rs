@@ -564,7 +564,8 @@ impl Checker<'_> {
                 .try_reserve(entries)
                 .map_err(|_| out_of_memory())?;
             let first_lba = page_id * ENTRIES_PER_PAGE as u32;
-            for (lba, index) in (first_lba..).zip(0..entries) {
+            // The bounded range comes first: `RangeFrom` would step past the last LBA.
+            for (index, lba) in (0..entries).zip(first_lba..) {
                 let physical = page.entries.physical_addr[index];
                 if physical != 0 {
                     graph.mapping.push(Mapped {
