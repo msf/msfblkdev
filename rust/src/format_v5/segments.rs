@@ -453,10 +453,7 @@ impl Segments {
         let mut freed = 0;
         for segment in 0..self.geometry.segment_count {
             let index = segment as usize;
-            let recorded = self.publication_entry(segment);
-            if recorded.state == SegmentState::Free
-                && self.state(segment) == SegmentState::PendingFree
-            {
+            if self.freed_by_publication(segment) {
                 self.flags[index] = SegmentEntry::FREE.flags();
                 self.seal_lsn[index] = 0;
                 self.used_blocks[index] = 0;
@@ -481,11 +478,27 @@ impl Segments {
     /// Returns the segments freed by the last barrier step so a caller can preallocate.
     pub(crate) fn published_free_transitions(&self) -> u32 {
         (0..self.geometry.segment_count)
-            .filter(|&segment| {
-                self.publication_entry(segment).state == SegmentState::Free
-                    && self.state(segment) == SegmentState::PendingFree
-            })
+            .filter(|&segment| self.freed_by_publication(segment))
             .count() as u32
+    }
+
+    /// Dirties the table pages of the segments the next publication frees. A publication
+    /// rewrites only dirty table pages, and `checkpoint_published` frees these segments
+    /// whether or not their page was rewritten; a clean page would leave the durable root
+    /// recording a freed, possibly discarded segment as pending.
+    pub(crate) fn mark_free_transitions_dirty(&mut self) {
+        for segment in 0..self.geometry.segment_count {
+            if self.freed_by_publication(segment) {
+                let (table, _) = self.geometry.table_slot(segment);
+                self.table_dirty[table as usize] = true;
+            }
+        }
+    }
+
+    /// Pending in the active root, so the next durable publication records it free.
+    fn freed_by_publication(&self, segment: u32) -> bool {
+        self.state(segment) == SegmentState::PendingFree
+            && self.publication_entry(segment).state == SegmentState::Free
     }
 
     pub(crate) fn begin_discard(&mut self, segment: u32) -> io::Result<()> {

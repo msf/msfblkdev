@@ -287,6 +287,8 @@ impl Log {
         cache: &mut MappingCache,
     ) -> io::Result<()> {
         self.append_index_pages(io, backing)?;
+        // The descriptor must record every barrier transition that its publication applies.
+        self.segments.mark_free_transitions_dirty();
         self.append_table_pages(io, backing)?;
         storage::sync(io, backing)?;
         #[cfg(any(test, feature = "test-failpoints"))]
