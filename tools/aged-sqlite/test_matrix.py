@@ -24,10 +24,13 @@ class BenchmarkTest(unittest.TestCase):
 
 
 class PgbenchBenchmarkTest(unittest.TestCase):
-    def test_server_gets_the_client_cores_and_their_siblings(self):
+    def test_server_gets_the_zen5_cores_and_the_daemon_two_zen5c_cores(self):
         argv = matrix.run_argv("raw-lv", "pgbench", Path("/e"), [])
-        # The benchmark's --client-cpus comes after the matrix default, so argparse keeps it.
-        self.assertEqual(argv[len(argv) - argv[::-1].index("--client-cpus")], "0,1,12,13")
+
+        def last(option):  # the benchmark's value comes after the matrix default, so argparse keeps it
+            return argv[len(argv) - argv[::-1].index(option)]
+        self.assertEqual((last("--client-cpus"), last("--daemon-cpus")), ("0-3,12-15", "4,5"))
+        self.assertEqual(argv[:3], ["taskset", "-c", "8-11"])  # the harness keeps off the daemon's cores
         self.assertFalse(matrix.applies("thin-raw", "pgbench"))
 
 

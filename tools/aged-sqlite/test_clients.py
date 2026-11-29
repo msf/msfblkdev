@@ -48,5 +48,13 @@ class PgbenchTest(unittest.TestCase):
         self.assertEqual(clients.make("pgbench", "tpcb-like").scale(bench), 230)  # 45% of 8 GiB / 16 MiB
 
 
+class PgbenchBalanceTest(unittest.TestCase):
+    def test_simple_update_moves_only_accounts_and_history(self):
+        self.assertTrue(clients.balances_agree("simple-update", ["-5", "0", "0", "-5"]))
+        self.assertFalse(clients.balances_agree("simple-update", ["-5", "0", "0", "-7"]))
+        self.assertTrue(clients.balances_agree("tpcb-like", ["3", "3", "3", "3"]))
+        self.assertFalse(clients.balances_agree("tpcb-like", ["3", "0", "0", "3"]))
+
+
 if __name__ == "__main__":
     unittest.main()

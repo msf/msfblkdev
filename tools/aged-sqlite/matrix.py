@@ -42,8 +42,10 @@ BENCHMARKS = {
     "fio-uniform-90": ("fio", "uniform", "fio 4 KiB random writes, uniform, 90% fill", ["--client-fill", "0.90"]),
     "fio-uniform-95": ("fio", "uniform", "fio 4 KiB random writes, uniform, 95% fill", ["--client-fill", "0.95"]),
     "fio-zipf": ("fio", "zipf", "fio 4 KiB random writes, Zipf 1.2", []),
-    # The server gets the client cores and their SMT siblings; clients.py pins the pgbench driver.
-    "pgbench": ("pgbench", "tpcb-like", "pgbench TPC-B-like on PostgreSQL 19", ["--client-cpus", "0,1,12,13"]),
+    # PostgreSQL gets every Zen 5 core and its SMT sibling; our daemon moves to two Zen 5c cores,
+    # clients.py pins the pgbench driver to two more (6-7), and the harness keeps 8-11.
+    "pgbench": ("pgbench", "simple-update", "pgbench simple-update (-N) on PostgreSQL 19",
+                ["--client-cpus", "0-3,12-15", "--daemon-cpus", "4,5", "--sampler-cpus", "8-11"]),
 }
 # Shorter names from before the client dimension existed.
 ALIASES = {"a": "sqlite-a", "f": "sqlite-f"}
@@ -81,7 +83,7 @@ CLIENT_CPUS = "0,1"            # go-ycsb with SQLite or RocksDB inside, fio
 CLIENT_FILESYSTEM = ["--fs", "xfs"]
 # The load average is no idle signal: a task in uninterruptible sleep counts as load without using
 # a CPU. Idle means the measured cores are below this busy fraction over one sample.
-MEASURED_CPUS = (0, 1, 2, 3, 12, 13, 14, 15)
+MEASURED_CPUS = (0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15)
 IDLE_BUSY_FRACTION = 0.05
 IDLE_SAMPLE_SECONDS = 5
 IDLE_WAIT_SECONDS = 900
@@ -113,6 +115,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--msfblkctl", type=Path, help="msfblkctl binary passed to every run")
     parser.add_argument("--daemon-commit",
                         help="the commit the daemon was built from; default: `msfblkd --version`, if it has one")
+    parser.add_argument("--pre-run", help="shell command run before each run, such as a measured clock check; "
+                                          "a failure skips the run, and a resume runs it again")
     parser.add_argument("--run-arg", dest="run_args", action="append", default=[],
                         help="extra run.py argument for every run, repeatable")
     args = parser.parse_args(argv)
@@ -130,7 +134,7 @@ def main(argv: list[str]) -> int:
     extra = [*(["--daemon", str(args.daemon)] if args.daemon else []),
              *(["--msfblkctl", str(args.msfblkctl)] if args.msfblkctl else []), *args.run_args]
     for index, run in enumerate(runs, 1):
-        run_one(args.out, index, len(runs), *run, extra)
+        run_one(args.out, index, len(runs), *run, extra, args.pre_run)
     report.write(args.out)
     print(f"report: {args.out / 'report.html'}")
     return 0
@@ -157,7 +161,7 @@ def run_name(variant: str, benchmark: str, repeat: int) -> str:
 
 
 def run_one(out: Path, index: int, total: int, variant: str, benchmark: str, repeat: int,
-            extra: list[str]) -> None:
+            extra: list[str], pre_run: str | None = None) -> None:
     name = run_name(variant, benchmark, repeat)
     evidence = out / "runs" / name
     if passed(evidence):
@@ -167,6 +171,13 @@ def run_one(out: Path, index: int, total: int, variant: str, benchmark: str, rep
         evidence.rename(evidence.with_name(f"{name}.failed-{time.time_ns()}"))
     wait_while_held(out)
     wait_until_idle()
+    if pre_run:
+        check = subprocess.run(pre_run, shell=True, capture_output=True, text=True, check=False)
+        (out / "runs" / f"{name}.pre-run").write_text(check.stdout + check.stderr)
+        if check.returncode != 0:
+            print(f"[{index}/{total}] {name}: SKIPPED, pre-run check exited with {check.returncode}; "
+                  f"see runs/{name}.pre-run", flush=True)
+            return
     argv = run_argv(variant, benchmark, evidence, extra)
     print(f"[{index}/{total}] {name}: {' '.join(argv[6:])}", flush=True)
     started = time.monotonic()
@@ -178,9 +189,11 @@ def run_one(out: Path, index: int, total: int, variant: str, benchmark: str, rep
 
 def run_argv(variant: str, benchmark: str, evidence: Path, extra: list[str]) -> list[str]:
     client, workload, _, benchmark_args = BENCHMARKS[benchmark]
-    # The harness and its helpers inherit the Zen 5c cores; the daemon and the client set their
-    # own affinity to the Zen 5 cores.
-    return ["taskset", "-c", HARNESS_CPUS, sys.executable, "-B", str(RUN), "--client", client,
+    # The harness and its helpers inherit the sampler CPUs (Zen 5c by default, or the benchmark's
+    # own --sampler-cpus); the daemon and the client set their own affinity.
+    harness = benchmark_args[benchmark_args.index("--sampler-cpus") + 1] if "--sampler-cpus" in benchmark_args \
+        else HARNESS_CPUS
+    return ["taskset", "-c", harness, sys.executable, "-B", str(RUN), "--client", client,
             "--workload", workload, *CLIENT_FILESYSTEM, *pinning(), *VARIANTS[variant][2],
             *benchmark_args, "--evidence", str(evidence), *extra]
 
