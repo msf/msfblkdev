@@ -174,8 +174,20 @@ class YcsbRocksdb(Ycsb):
         bench.gate(f"consistency_{label}", check.returncode == 0 and "OK" in check.stdout, check.stdout[-300:])
         count = bench.run(f"ldb-count-{label}", [LDB, f"--db={directory}", "dump", "--count_only"])
         keys = re.search(r"Keys in range: (\d+)", count.stdout)
-        bench.gate(f"record_count_{label}", bool(keys) and int(keys.group(1)) == bench.facts["records"],
+        bench.gate(f"record_count_{label}", bool(keys) and int(keys.group(1)) in self.expected_keys(bench),
                    count.stdout[-200:])
+
+    @staticmethod
+    def expected_keys(bench) -> tuple[int, ...]:
+        """The key counts a correct database can hold after the run.
+
+        go-ycsb's Zipfian key range includes key number recordcount, one past the loaded keys, as
+        upstream YCSB's does (core.go: keyrangeUpperBound = insertStart + insertCount +
+        expectedNewKeys). An update of that key is a RocksDB put, which creates it."""
+        records = bench.facts["records"]
+        if "requestdistribution=zipfian" in bench.config.ycsb_properties:
+            return (records, records + 1)
+        return (records,)
 
 
 # ------------------------------------------------------------------ fio

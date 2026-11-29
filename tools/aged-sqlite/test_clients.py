@@ -21,7 +21,18 @@ class FioRegionTest(unittest.TestCase):
             clients.fio_region_bytes(4 * MIB, 0.1)
 
 
+class FakeBench:
+    def __init__(self, records, properties):
+        self.facts = {"records": records}
+        self.config = type("Config", (), {"ycsb_properties": properties})()
+
+
 class YcsbWorkloadTest(unittest.TestCase):
+    def test_zipfian_rocksdb_may_hold_one_key_past_the_load(self):
+        expected = clients.YcsbRocksdb.expected_keys
+        self.assertEqual(expected(FakeBench(100, [])), (100,))
+        self.assertEqual(expected(FakeBench(100, ["requestdistribution=zipfian"])), (100, 101))
+
     def test_read_mostly_b_needs_fewer_device_bytes_per_operation(self):
         a, b = clients.make("ycsb-sqlite", "a"), clients.make("ycsb-rocksdb", "b")
         self.assertEqual((b.write_operation, b.min_device_bytes_per_unit), ("UPDATE", 200))
