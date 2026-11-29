@@ -1,7 +1,7 @@
 //! ADR-11: the read-only view and the offline check against images the engine wrote.
 use super::*;
 use crate::format_v5::{
-    RecordKind, data_record::DataRecord, decode_metadata_record, segment_table::SegmentState,
+    data_record::DataRecord, decode_metadata_record, segment_table::SegmentState,
 };
 use crate::{CheckReport, Finding, RootStatus, SelectionMode, Severity, VolumeView};
 use std::sync::Arc;
@@ -247,9 +247,7 @@ fn structure_blocks(path: &Path, view: &VolumeView) -> io::Result<Vec<(&'static 
         .find(|&block| {
             read_raw(path, block).is_ok_and(|bytes| {
                 decode_metadata_record(&bytes, geometry, descriptor.volume_id).is_ok_and(
-                    |(header, _)| {
-                        header.kind == RecordKind::SegmentLink && Some(header.lsn) == seal_lsn
-                    },
+                    |(header, _)| header.kind.is_segment_link() && Some(header.lsn) == seal_lsn,
                 )
             })
         })

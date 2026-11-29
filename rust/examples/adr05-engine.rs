@@ -4,7 +4,7 @@ use std::{env, fs::File, io, path::Path};
 
 const BLOCK: usize = 4096;
 const LOGICAL_BLOCKS: u32 = 8;
-// The two root blocks followed by twelve 32-block segments (format 4).
+// The two root blocks followed by twelve 32-block segments (format 5).
 const BACKING_BYTES: u64 = (2 + 12 * 32) * 4096;
 
 fn format_new(path: &Path) -> io::Result<()> {

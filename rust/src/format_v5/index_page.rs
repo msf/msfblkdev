@@ -7,36 +7,46 @@ use crate::{BLOCK_SIZE, invalid_data, read_u32};
 use std::io;
 
 const PAGE_ID_OFFSET: usize = 32;
-const LEVEL_OFFSET: usize = 36;
 const CHILDREN_OFFSET: usize = 40;
 
+/// The level of an index page. The record kind stores it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub(crate) enum MappingIndexLevel {
     /// Children are `MappingPage` records.
-    Direct = 1,
-    /// Children are Direct `MappingIndexPage` records.
-    Indirect = 2,
+    Direct,
+    /// Children are direct index pages.
+    Indirect,
 }
 
-impl TryFrom<u8> for MappingIndexLevel {
-    type Error = io::Error;
+impl MappingIndexLevel {
+    pub(crate) const fn kind(self) -> RecordKind {
+        match self {
+            Self::Direct => RecordKind::MappingDirectIndexPage,
+            Self::Indirect => RecordKind::MappingIndirectIndexPage,
+        }
+    }
 
-    fn try_from(value: u8) -> io::Result<Self> {
-        match value {
-            1 => Ok(Self::Direct),
-            2 => Ok(Self::Indirect),
-            _ => Err(invalid_data("unknown mapping index level")),
+    /// The level of an index page of `kind`; `None` for every other kind.
+    pub(crate) const fn of_kind(kind: RecordKind) -> Option<Self> {
+        match kind {
+            RecordKind::MappingDirectIndexPage => Some(Self::Direct),
+            RecordKind::MappingIndirectIndexPage => Some(Self::Indirect),
+            RecordKind::Data
+            | RecordKind::MappingPage
+            | RecordKind::SegmentTablePage
+            | RecordKind::UserSegmentLink
+            | RecordKind::BackingGrowth
+            | RecordKind::LbaDiscard
+            | RecordKind::RelocationSegmentLink => None,
         }
     }
 }
 
-/// One page of the mapping index tree.
+/// One page of the mapping index tree. `header.kind` names its level.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MappingIndexPage {
     pub(crate) header: RecordHeader,
     pub(crate) page_id: u32,
-    pub(crate) level: MappingIndexLevel,
     pub(crate) child_blocks: [u32; INDEX_CHILDREN],
 }
 
@@ -50,17 +60,21 @@ pub(crate) struct IndexPageExpectation {
 }
 
 impl MappingIndexPage {
-    pub(crate) fn empty(header: RecordHeader, page_id: u32, level: MappingIndexLevel) -> Self {
+    pub(crate) fn empty(header: RecordHeader, page_id: u32) -> Self {
         Self {
             header,
             page_id,
-            level,
             child_blocks: [0; INDEX_CHILDREN],
         }
     }
 
+    pub(crate) fn level(&self) -> io::Result<MappingIndexLevel> {
+        MappingIndexLevel::of_kind(self.header.kind)
+            .ok_or_else(|| invalid_data("expected mapping index page"))
+    }
+
     fn used_children(&self, geometry: Geometry) -> io::Result<usize> {
-        let (pages, used) = match self.level {
+        let (pages, used) = match self.level()? {
             MappingIndexLevel::Direct => (
                 geometry.direct_pages,
                 geometry.direct_children(self.page_id),
@@ -77,9 +91,7 @@ impl MappingIndexPage {
     }
 
     fn validate(&self, geometry: Geometry) -> io::Result<()> {
-        if self.header.kind != RecordKind::MappingIndexPage {
-            return Err(invalid_data("expected mapping index page"));
-        }
+        self.level()?;
         self.header.validate(geometry, self.header.volume_id)?;
         let used = self.used_children(geometry)?;
         for (index, &child) in self.child_blocks.iter().enumerate() {
@@ -101,7 +113,6 @@ impl MappingIndexPage {
         self.validate(geometry)?;
         self.header.encode(bytes);
         bytes[PAGE_ID_OFFSET..PAGE_ID_OFFSET + 4].copy_from_slice(&self.page_id.to_le_bytes());
-        bytes[LEVEL_OFFSET] = self.level as u8;
         for (child, encoded) in self
             .child_blocks
             .iter()
@@ -115,16 +126,15 @@ impl MappingIndexPage {
 
     pub(crate) fn decode(bytes: &[u8], expected: &IndexPageExpectation) -> io::Result<Self> {
         let (header, bytes) = decode_metadata_record(bytes, expected.geometry, expected.volume_id)?;
-        if header.kind != RecordKind::MappingIndexPage
+        if header.kind != expected.level.kind()
             || header.boundary != expected.boundary
             || header.lsn > expected.maximum_lsn
             || read_u32(bytes, PAGE_ID_OFFSET) != expected.page_id
-            || MappingIndexLevel::try_from(bytes[LEVEL_OFFSET])? != expected.level
         {
             return Err(invalid_data("mapping index page identity mismatch"));
         }
-        require_zero(&bytes[37..40], "mapping index page padding")?;
-        let mut page = Self::empty(header, expected.page_id, expected.level);
+        require_zero(&bytes[36..40], "mapping index page padding")?;
+        let mut page = Self::empty(header, expected.page_id);
         for (child, encoded) in page
             .child_blocks
             .iter_mut()
@@ -150,13 +160,13 @@ mod tests {
     fn fixture(level: MappingIndexLevel, page_id: u32) -> (MappingIndexPage, IndexPageExpectation) {
         let geometry = geometry();
         let header = RecordHeader {
-            kind: RecordKind::MappingIndexPage,
+            kind: level.kind(),
             volume_id: 23,
             lsn: 300,
             previous_boundary: NO_PREVIOUS_BOUNDARY,
             boundary: 2 + 2048 * 4,
         };
-        let mut page = MappingIndexPage::empty(header, page_id, level);
+        let mut page = MappingIndexPage::empty(header, page_id);
         page.child_blocks[0] = 2;
         page.child_blocks[1] = 2 + 2048 * 100 - 1;
         (
@@ -193,10 +203,9 @@ mod tests {
             page.child_blocks[last] = 4;
             let mut bytes = [0xff; BLOCK_SIZE];
             page.encode(geometry, &mut bytes).unwrap();
-            assert_eq!(bytes[5], 8);
+            assert_eq!(bytes[5], level.kind() as u8);
             assert_eq!(read_u32(&bytes, 32), 0);
-            assert_eq!(bytes[36], level as u8);
-            assert_eq!(&bytes[37..40], &[0, 0, 0]);
+            assert_eq!(&bytes[36..40], &[0, 0, 0, 0]);
             assert_eq!(read_u32(&bytes, 40), 2);
             assert_eq!(read_u32(&bytes, 44), 2 + 2048 * 100 - 1);
             assert_eq!(read_u32(&bytes, 40 + last * 4), 4);
@@ -234,10 +243,9 @@ mod tests {
         page.encode(expected.geometry, &mut original).unwrap();
         for (offset, value) in [
             (5, 2),
+            (5, 9),
             (32, 4),
-            (36, 0),
-            (36, 2),
-            (36, 3),
+            (36, 1),
             (37, 1),
             (40, 1),
             (4080, 1),

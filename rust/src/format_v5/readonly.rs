@@ -1,6 +1,6 @@
 //! ADR-11 read-only open: a view of one checkpoint, read without writing or claiming.
 //!
-//! A live writer may publish while the walk runs. Two format-4 invariants keep the walk exact:
+//! A live writer may publish while the walk runs. Two format-5 invariants keep the walk exact:
 //! records written after a root have greater LSNs, and blocks a durable root references stay
 //! intact until that root's descriptor slot is overwritten. So a page that fails to decode is
 //! either damage or proof that the selected slot changed; re-reading the slot tells them apart.
@@ -24,10 +24,10 @@ use std::{fs::File, io, ops::RangeInclusive, path::Path};
 
 /// Walks restarted because the writer replaced the selected root, before `open_readonly` stops.
 const MAX_RESTARTS: u32 = 3;
-/// Bytes 0..5 of a format-4 descriptor: magic and version.
+/// Bytes 0..5 of a format-5 descriptor: magic and version.
 const DESCRIPTOR_PREFIX: [u8; 5] = [b'V', b'B', b'L', b'C', VERSION];
 
-/// One checkpoint of a format-4 backing, with per-segment accounting.
+/// One checkpoint of a format-5 backing, with per-segment accounting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VolumeView {
     pub volume_id: u64,
@@ -186,12 +186,12 @@ impl VolumeView {
     }
 }
 
-/// Reads one checkpoint of a format-4 backing. Never writes and claims nothing,
+/// Reads one checkpoint of a format-5 backing. Never writes and claims nothing,
 /// so a daemon may serve the same backing concurrently.
 ///
 /// Returns the newest root whose descriptor and pages all validate, and the status of both
 /// roots. Errors: `InvalidData` when no root validates; `InvalidInput` when the backing isn't a
-/// format-4 backing; `ErrorKind::Other` when the writer replaced the root more than three times
+/// format-5 backing; `ErrorKind::Other` when the writer replaced the root more than three times
 /// during the walk; any I/O error.
 pub fn open_readonly(backing_path: impl AsRef<Path>) -> io::Result<VolumeView> {
     open_readonly_with(backing_path.as_ref(), &mut || {})
@@ -206,7 +206,7 @@ pub(crate) fn open_readonly_with(
     let Opened { file, kind, .. } = backing::open(path, OpenMode::Inspect)?;
     let extent = backing::extent(&file, kind)?;
     if !extent.bytes.is_multiple_of(BLOCK_SIZE as u64) || extent.bytes < 2 * BLOCK_SIZE as u64 {
-        return Err(not_format4(
+        return Err(not_format5(
             "the size is not a whole number of 4 KiB blocks",
         ));
     }
@@ -237,10 +237,10 @@ pub(crate) fn open_readonly_with(
     }
 }
 
-fn not_format4(reason: &str) -> io::Error {
+fn not_format5(reason: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        format!("not a format-4 backing: {reason}"),
+        format!("not a format-5 backing: {reason}"),
     )
 }
 
@@ -249,7 +249,7 @@ fn not_format4(reason: &str) -> io::Error {
 enum Root {
     Valid(Box<CheckpointDescriptor>),
     Invalid(String),
-    /// No format-4 magic: not a format-4 descriptor at all.
+    /// No format-5 magic: not a format-5 descriptor at all.
     Absent,
 }
 
@@ -263,7 +263,7 @@ impl Root {
                 reason: reason.clone(),
             },
             Self::Absent => RootStatus::Invalid {
-                reason: "no format-4 descriptor".to_owned(),
+                reason: "no format-5 descriptor".to_owned(),
             },
         }
     }
@@ -317,7 +317,7 @@ impl Reader {
             self.read_root(CheckpointSlot::Blue)?,
         ];
         if roots.iter().all(|root| *root == Root::Absent) {
-            return Err(not_format4("neither descriptor has the format-4 magic"));
+            return Err(not_format5("neither descriptor has the format-5 magic"));
         }
         if let [Root::Valid(green), Root::Valid(blue)] = &roots
             && let Err(error) = green.validate_pair(blue)
@@ -375,7 +375,7 @@ impl Reader {
         Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "no valid format-4 checkpoint: green: {}; blue: {}",
+                "no valid format-5 checkpoint: green: {}; blue: {}",
                 reason(&roots[0]),
                 reason(&roots[1])
             ),
@@ -454,13 +454,14 @@ impl Reader {
                 continue;
             };
             let followed = match header.kind {
-                RecordKind::SegmentLink => SegmentLink::decode(&block.0, geometry, log.volume_id)
-                    .and_then(|link| {
-                        if link.head_id != id {
+                RecordKind::UserSegmentLink | RecordKind::RelocationSegmentLink => {
+                    SegmentLink::decode(&block.0, geometry, log.volume_id).and_then(|link| {
+                        if link.head_id()? != id {
                             return Err(invalid_data("segment link names the other head"));
                         }
                         walker.follow_link(id, link.next_segment, geometry)
-                    }),
+                    })
+                }
                 RecordKind::BackingGrowth => {
                     BackingGrowth::decode(&block.0, geometry, log.volume_id).and_then(|growth| {
                         if growth.new_backing_blocks > self.actual_blocks {

@@ -2,7 +2,7 @@
 use super::*;
 use std::time::Duration;
 
-// One maximum-sized format-4 data record must fit even in an empty epoch.
+// One maximum-sized format-5 data record must fit even in an empty epoch.
 const BLOCKS: usize = crate::MAXIMUM_RECORD_BLOCKS as usize;
 // Each extent includes at least one payload and its footer.
 const EXTENTS: usize = BLOCKS / 2;

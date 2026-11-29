@@ -535,7 +535,7 @@ struct InvalidGapFixture {
 }
 
 /// One valid record, then 339 stale blocks and a complete but unreachable record further
-/// inside segment 0. Format 4 zeroes the whole rest of the segment.
+/// inside segment 0. Format 5 zeroes the whole rest of the segment.
 fn prepare_invalid_gap_fixture() -> io::Result<InvalidGapFixture> {
     let backing = TemporaryBacking::new()?;
     let layout = format_segments(&backing, 2, 6, PROBE_SEGMENT_BLOCKS)?;

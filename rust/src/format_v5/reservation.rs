@@ -1,7 +1,7 @@
 //! Admission: reserve the append space a buffered group needs before accepting a write.
 //!
 //! The inherited rule reserves `N + R + D + P` blocks: payloads, packed footers, snapshots of
-//! already dirty pages and snapshots of the pages the buffer touches. Format 4 adds one footer
+//! already dirty pages and snapshots of the pages the buffer touches. Format 5 adds one footer
 //! for every segment the group may cross; links are excluded because every segment keeps its
 //! link slot out of the writable room. Index and table pages, relocation copies and both
 //! freeing publications come from the reserve segments instead.

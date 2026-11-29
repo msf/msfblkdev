@@ -1,4 +1,4 @@
-//! Bounded serialized format-4 recovery runner. No scheduler or clock selects faults.
+//! Bounded serialized format-5 recovery runner. No scheduler or clock selects faults.
 mod plan;
 use super::{FormatOptions, TemporaryBacking};
 use crate::{

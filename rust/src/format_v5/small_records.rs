@@ -11,19 +11,24 @@ pub(crate) const DISCARD_RANGES: usize = 504;
 const DISCARD_START_OFFSET: usize = 40;
 const DISCARD_COUNT_OFFSET: usize = DISCARD_START_OFFSET + DISCARD_RANGES * 4;
 
-/// Closes the segment holding it and names the next segment of the same head.
+/// Closes the segment holding it and names the next segment of the same head. `header.kind`
+/// names the head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SegmentLink {
     pub(crate) header: RecordHeader,
     pub(crate) next_segment: u32,
-    pub(crate) head_id: HeadId,
 }
 
 impl SegmentLink {
+    pub(crate) fn head_id(&self) -> io::Result<HeadId> {
+        self.header
+            .kind
+            .link_head()
+            .ok_or_else(|| invalid_data("expected segment link"))
+    }
+
     fn validate(&self, geometry: Geometry) -> io::Result<()> {
-        if self.header.kind != RecordKind::SegmentLink {
-            return Err(invalid_data("expected segment link"));
-        }
+        self.head_id()?;
         self.header.validate(geometry, self.header.volume_id)?;
         if self.next_segment >= geometry.segment_count
             || geometry.segment_of(self.header.boundary)? == self.next_segment
@@ -41,21 +46,16 @@ impl SegmentLink {
         self.validate(geometry)?;
         self.header.encode(bytes);
         bytes[32..36].copy_from_slice(&self.next_segment.to_le_bytes());
-        bytes[36] = self.head_id as u8;
         seal_metadata_record(bytes);
         Ok(())
     }
 
     pub(crate) fn decode(bytes: &[u8], geometry: Geometry, volume_id: u64) -> io::Result<Self> {
         let (header, bytes) = decode_metadata_record(bytes, geometry, volume_id)?;
-        if header.kind != RecordKind::SegmentLink {
-            return Err(invalid_data("expected segment link"));
-        }
-        require_zero(&bytes[37..BODY_END], "segment link padding")?;
+        require_zero(&bytes[36..BODY_END], "segment link padding")?;
         let link = Self {
             header,
             next_segment: read_u32(bytes, 32),
-            head_id: HeadId::try_from(bytes[36])?,
         };
         link.validate(geometry)?;
         Ok(link)
@@ -238,19 +238,19 @@ mod tests {
     fn segment_link_round_trips_and_rejects_self_and_out_of_range_targets() {
         let geometry = geometry();
         let link = SegmentLink {
-            header: header(RecordKind::SegmentLink, 2 + 16),
+            header: header(RecordKind::RelocationSegmentLink, 2 + 16),
             next_segment: 4,
-            head_id: HeadId::Relocation,
         };
         let mut bytes = [0xff; BLOCK_SIZE];
         link.encode(geometry, &mut bytes).unwrap();
-        assert_eq!(bytes[5], 4);
+        assert_eq!(bytes[5], 10);
         assert_eq!(read_u32(&bytes, 32), 4);
-        assert_eq!(bytes[36], 1);
-        assert!(bytes[37..4072].iter().all(|byte| *byte == 0));
-        assert_eq!(SegmentLink::decode(&bytes, geometry, 31).unwrap(), link);
+        assert!(bytes[36..4072].iter().all(|byte| *byte == 0));
+        let decoded = SegmentLink::decode(&bytes, geometry, 31).unwrap();
+        assert_eq!(decoded, link);
+        assert_eq!(decoded.head_id().unwrap(), HeadId::Relocation);
         assert!(SegmentLink::decode(&bytes, geometry, 32).is_err());
-        for (offset, value) in [(32, 6), (32, 1), (36, 2), (37, 1), (4000, 1)] {
+        for (offset, value) in [(5, 2), (32, 6), (32, 1), (36, 1), (37, 1), (4000, 1)] {
             let mut damaged = bytes;
             damaged[offset] = value;
             seal_metadata_record(&mut damaged);

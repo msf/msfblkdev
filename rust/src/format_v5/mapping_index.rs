@@ -94,7 +94,12 @@ impl MappingIndex {
     }
 
     pub(crate) fn encode_direct(&self, header: RecordHeader, direct: u32) -> MappingIndexPage {
-        let mut page = MappingIndexPage::empty(header, direct, MappingIndexLevel::Direct);
+        assert_eq!(
+            header.kind,
+            MappingIndexLevel::Direct.kind(),
+            "a direct page has the direct kind"
+        );
+        let mut page = MappingIndexPage::empty(header, direct);
         let first = direct as usize * INDEX_CHILDREN;
         let children = self.geometry.direct_children(direct);
         page.child_blocks[..children]
@@ -103,7 +108,12 @@ impl MappingIndex {
     }
 
     pub(crate) fn encode_indirect(&self, header: RecordHeader, indirect: u32) -> MappingIndexPage {
-        let mut page = MappingIndexPage::empty(header, indirect, MappingIndexLevel::Indirect);
+        assert_eq!(
+            header.kind,
+            MappingIndexLevel::Indirect.kind(),
+            "an indirect page has the indirect kind"
+        );
+        let mut page = MappingIndexPage::empty(header, indirect);
         let first = DIRECT_POINTERS + indirect as usize * INDEX_CHILDREN;
         let children = self.geometry.indirect_children(indirect);
         page.child_blocks[..children].copy_from_slice(&self.direct_block[first..first + children]);
@@ -132,7 +142,7 @@ impl MappingIndex {
         block: u32,
         page: &MappingIndexPage,
     ) -> io::Result<()> {
-        if page.level != MappingIndexLevel::Direct || page.page_id != direct {
+        if page.level()? != MappingIndexLevel::Direct || page.page_id != direct {
             return Err(invalid_data("direct page identity mismatch"));
         }
         let first = direct as usize * INDEX_CHILDREN;
@@ -150,7 +160,7 @@ impl MappingIndex {
         block: u32,
         page: &MappingIndexPage,
     ) -> io::Result<()> {
-        if page.level != MappingIndexLevel::Indirect || page.page_id != indirect {
+        if page.level()? != MappingIndexLevel::Indirect || page.page_id != indirect {
             return Err(invalid_data("indirect page identity mismatch"));
         }
         let first = DIRECT_POINTERS + indirect as usize * INDEX_CHILDREN;
@@ -187,9 +197,9 @@ mod tests {
     use super::*;
     use crate::format_v5::{NO_PREVIOUS_BOUNDARY, RecordKind};
 
-    fn header(lsn: u64) -> RecordHeader {
+    fn header(kind: RecordKind, lsn: u64) -> RecordHeader {
         RecordHeader {
-            kind: RecordKind::MappingIndexPage,
+            kind,
             volume_id: 3,
             lsn,
             previous_boundary: NO_PREVIOUS_BOUNDARY,
@@ -208,7 +218,7 @@ mod tests {
         assert_eq!(index.set_snapshot_block(78_019, 9), 0);
         assert_eq!(index.dirty_direct_pages().collect::<Vec<_>>(), [0, 77]);
         assert_eq!(index.dirty_indirect_pages().count(), 0);
-        let page = index.encode_direct(header(1), 77);
+        let page = index.encode_direct(header(RecordKind::MappingDirectIndexPage, 1), 77);
         assert_eq!(page.child_blocks[403], 9);
         assert_eq!(page.child_blocks[404], 0);
         let mut bytes = [0; 4096];
@@ -218,7 +228,7 @@ mod tests {
         assert_eq!(index.dirty_indirect_pages().collect::<Vec<_>>(), [0]);
         assert_eq!(index.direct_page_written(0, 2 + 2049), 0);
         assert_eq!(index.dirty_indirect_pages().collect::<Vec<_>>(), [0]);
-        let indirect = index.encode_indirect(header(2), 0);
+        let indirect = index.encode_indirect(header(RecordKind::MappingIndirectIndexPage, 2), 0);
         assert_eq!(indirect.child_blocks[77 - 64], 2 + 2048);
         indirect.encode(geometry, &mut bytes).unwrap();
         assert_eq!(index.indirect_page_written(0, 2 + 2050), 0);

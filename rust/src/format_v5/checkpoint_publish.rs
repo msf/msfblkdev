@@ -128,7 +128,7 @@ impl Log {
                 self.flush_index_pages(io, backing, &mut batch, false)?;
                 self.advance_head(io, backing, HeadId::User)?;
             }
-            let header = batch.next_header(self, RecordKind::MappingIndexPage);
+            let header = batch.next_header(self, RecordKind::MappingDirectIndexPage);
             self.index
                 .encode_direct(header, direct)
                 .encode(geometry, &mut self.scratch[batch.count].0)?;
@@ -148,7 +148,7 @@ impl Log {
                 self.flush_index_pages(io, backing, &mut batch, true)?;
                 self.advance_head(io, backing, HeadId::User)?;
             }
-            let header = batch.next_header(self, RecordKind::MappingIndexPage);
+            let header = batch.next_header(self, RecordKind::MappingIndirectIndexPage);
             self.index
                 .encode_indirect(header, indirect)
                 .encode(geometry, &mut self.scratch[batch.count].0)?;

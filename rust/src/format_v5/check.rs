@@ -103,7 +103,7 @@ impl CheckReport {
 /// Verifies every checksum and reference in every non-free segment of an offline backing.
 ///
 /// Calls `on_finding` once per problem, in the order found. Returns `Err` only when the check
-/// could not run: an I/O error, a backing that isn't format 4, a backing that `open_live` owns
+/// could not run: an I/O error, a backing that isn't format 5, a backing that `open_live` owns
 /// (`WouldBlock` for a file, `ResourceBusy` for a device), or too little memory for the mapping.
 pub fn check(
     backing_path: impl AsRef<Path>,
@@ -112,7 +112,7 @@ pub fn check(
     let Opened { file, kind, claim } = backing::open(backing_path.as_ref(), OpenMode::Check)?;
     let bytes = backing::extent(&file, kind)?.bytes;
     if !bytes.is_multiple_of(BLOCK_SIZE as u64) || bytes < 2 * BLOCK_SIZE as u64 {
-        return Err(not_format4(
+        return Err(not_format5(
             "the size is not a whole number of 4 KiB blocks",
         ));
     }
@@ -143,10 +143,10 @@ pub fn check(
     Ok(checker.report)
 }
 
-fn not_format4(reason: &str) -> io::Error {
+fn not_format5(reason: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        format!("not a format-4 backing: {reason}"),
+        format!("not a format-5 backing: {reason}"),
     )
 }
 
@@ -363,14 +363,14 @@ impl Checker<'_> {
     /// Step 1: both descriptors decode, and a valid pair agrees on identity and geometry.
     fn read_roots(&mut self) -> io::Result<[Option<CheckpointDescriptor>; 2]> {
         let mut decoded = [None, None, None, None];
-        let mut format4 = false;
+        let mut format5 = false;
         for slot in CheckpointSlot::BOTH {
             self.read(u64::from(slot.block()))?;
-            format4 |= self.block.0[..4] == *b"VBLC" && self.block.0[4] == VERSION;
+            format5 |= self.block.0[..4] == *b"VBLC" && self.block.0[4] == VERSION;
             decoded[slot.index()] = Some(CheckpointDescriptor::decode(&self.block.0, slot));
         }
-        if !format4 {
-            return Err(not_format4("neither descriptor has the format-4 magic"));
+        if !format5 {
+            return Err(not_format5("neither descriptor has the format-5 magic"));
         }
         let mut roots = [None, None];
         for slot in CheckpointSlot::BOTH {
@@ -706,7 +706,9 @@ impl Checker<'_> {
                 } => {
                     references.metadata_on_chain(header.boundary);
                     let place = Place::block(geometry, position).lsn(header.lsn);
-                    let link = (header.kind == RecordKind::SegmentLink)
+                    let link = header
+                        .kind
+                        .is_segment_link()
                         .then(|| SegmentLink::decode(&block.0, geometry, header.volume_id));
                     // The root walk already reported a page it references that failed.
                     if let Some(body) = body
@@ -752,7 +754,7 @@ impl Checker<'_> {
         if header.lsn > graph.descriptor.checkpoint_lsn {
             self.error(place, "record is newer than the checkpoint".to_owned());
         }
-        let is_link = header.kind == RecordKind::SegmentLink;
+        let is_link = header.kind.is_segment_link();
         match end {
             ChainEnd::Boundary(boundary) if header.boundary >= boundary || is_link => {
                 if header.boundary != boundary || is_link {
@@ -1095,7 +1097,7 @@ impl Checker<'_> {
     ) -> io::Result<bool> {
         let volume_id = graph.descriptor.volume_id;
         match header.kind {
-            RecordKind::SegmentLink => {
+            RecordKind::UserSegmentLink | RecordKind::RelocationSegmentLink => {
                 let link = SegmentLink::decode(&block.0, view.geometry, volume_id)?;
                 let state = graph
                     .table
@@ -1103,7 +1105,7 @@ impl Checker<'_> {
                     .copied()
                     .flatten()
                     .map_or(SegmentState::Free, |entry| entry.state);
-                if link.head_id != cursor.head
+                if link.head_id()? != cursor.head
                     || matches!(state, SegmentState::Open | SegmentState::Sealed)
                     || view.opened.contains(&link.next_segment)
                 {
@@ -1133,7 +1135,8 @@ impl Checker<'_> {
             RecordKind::Data
             | RecordKind::MappingPage
             | RecordKind::SegmentTablePage
-            | RecordKind::MappingIndexPage => Ok(false),
+            | RecordKind::MappingDirectIndexPage
+            | RecordKind::MappingIndirectIndexPage => Ok(false),
         }
     }
 }

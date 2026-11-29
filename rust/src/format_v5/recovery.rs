@@ -204,13 +204,13 @@ impl Recovery<'_> {
                 Probe::Metadata { block, .. } => {
                     self.log.segments.record_used(segment, 1);
                     match header.kind {
-                        RecordKind::SegmentLink => {
+                        RecordKind::UserSegmentLink | RecordKind::RelocationSegmentLink => {
                             let link = SegmentLink::decode(
                                 &block.0,
                                 self.log.geometry,
                                 self.log.volume_id,
                             )?;
-                            if link.head_id != id {
+                            if link.head_id()? != id {
                                 return Err(invalid_data("segment link names the other head"));
                             }
                             self.log.segments.replay_open(link.next_segment, id)?;
@@ -248,7 +248,8 @@ impl Recovery<'_> {
                             }
                         }
                         RecordKind::MappingPage
-                        | RecordKind::MappingIndexPage
+                        | RecordKind::MappingDirectIndexPage
+                        | RecordKind::MappingIndirectIndexPage
                         | RecordKind::SegmentTablePage => {}
                         RecordKind::Data => unreachable!("data records are probed separately"),
                     }
@@ -321,7 +322,7 @@ impl Recovery<'_> {
             match probe {
                 Probe::Data(record) => self.apply_data(cache, &record, &window)?,
                 Probe::Metadata { header, block } => match header.kind {
-                    RecordKind::SegmentLink => {
+                    RecordKind::UserSegmentLink | RecordKind::RelocationSegmentLink => {
                         let link =
                             SegmentLink::decode(&block.0, self.log.geometry, self.log.volume_id)?;
                         walker.follow_link(id, link.next_segment, self.log.geometry)?;

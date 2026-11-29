@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(head.room(geometry), 0);
         assert_eq!(head.payload_room(geometry), 0);
         assert_eq!(head.link_block(geometry), 2 + 16 + 7);
-        let link = head.header(RecordKind::SegmentLink, 5, 4, 0);
+        let link = head.header(RecordKind::UserSegmentLink, 5, 4, 0);
         assert_eq!(link.boundary, 25);
         head.advance(link);
         head.open(4, geometry).unwrap();

@@ -46,7 +46,7 @@ impl Geometry {
             || backing_blocks > MAX_BACKING_BLOCKS
             || blocks_per_segment < MIN_BLOCKS_PER_SEGMENT
         {
-            return Err(invalid_data("invalid format-4 geometry"));
+            return Err(invalid_data("invalid format-5 geometry"));
         }
         let segment_count = backing_blocks.saturating_sub(u64::from(FIRST_SEGMENT_BLOCK))
             / u64::from(blocks_per_segment);

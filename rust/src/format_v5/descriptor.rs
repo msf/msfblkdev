@@ -81,7 +81,7 @@ impl CheckpointDescriptor {
         let geometry = self.geometry()?;
         if self.checkpoint_lsn == 0 || self.head_boundary(HeadId::User) == 0 {
             return Err(invalid_data(
-                "every format-4 checkpoint records its initial table pages",
+                "every format-5 checkpoint records its initial table pages",
             ));
         }
         for boundary in self.head_boundary {
@@ -246,7 +246,7 @@ mod tests {
         let descriptor = descriptor();
         let mut bytes = [0xff; BLOCK_SIZE];
         descriptor.encode(&mut bytes).unwrap();
-        assert_eq!(&bytes[..8], &[b'V', b'B', b'L', b'C', 4, 1, 0, 0]);
+        assert_eq!(&bytes[..8], &[b'V', b'B', b'L', b'C', 5, 1, 0, 0]);
         assert_eq!(read_u64(&bytes, 8), 19);
         assert_eq!(read_u32(&bytes, 16), 4096);
         assert_eq!(read_u32(&bytes, 20), 32_768);
@@ -285,8 +285,8 @@ mod tests {
         let mut original = [0; BLOCK_SIZE];
         descriptor().encode(&mut original).unwrap();
         for (offset, value) in [
-            (4, 3),
-            (4, 5),
+            (4, 4),
+            (4, 6),
             (5, 0),
             (5, 2),
             (6, 1),

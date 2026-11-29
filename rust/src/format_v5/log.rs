@@ -109,7 +109,7 @@ impl Log {
         let head = self.head(id);
         let lsn = self.take_lsn()?;
         let header = RecordHeader {
-            kind: RecordKind::SegmentLink,
+            kind: RecordKind::segment_link(id),
             volume_id: self.volume_id,
             lsn,
             previous_boundary: head.last_boundary,
@@ -118,7 +118,6 @@ impl Log {
         let link = SegmentLink {
             header,
             next_segment,
-            head_id: id,
         };
         link.encode(self.geometry, &mut self.scratch[0].0)?;
         storage::write_blocks(io, backing, header.boundary, &self.scratch[..1])?;

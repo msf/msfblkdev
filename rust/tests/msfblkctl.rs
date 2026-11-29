@@ -87,7 +87,7 @@ fn clean_image_reports_exit_zero_for_info_and_check() -> io::Result<()> {
     assert_eq!(info.status.code(), Some(0), "{info:?}");
     let text = stdout(&info);
     for expected in [
-        "format 4",
+        "format 5",
         "  mapped",
         "100.0% of logical",
         "valid   selected",

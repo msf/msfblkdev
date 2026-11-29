@@ -1,4 +1,4 @@
-//! Backing I/O helpers and the format-4 formatter.
+//! Backing I/O helpers and the format-5 formatter.
 use super::{
     Geometry, HeadId, RecordKind,
     descriptor::{CheckpointDescriptor, CheckpointSlot},

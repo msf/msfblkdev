@@ -1,4 +1,4 @@
-//! The public format-4 engine: open, read, write, flush, discard, growth and close.
+//! The public format-5 engine: open, read, write, flush, discard, growth and close.
 use super::{
     Geometry, HeadId,
     budget::{self, CleanerShape, HeapBudget, SupportingState},

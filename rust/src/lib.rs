@@ -646,7 +646,7 @@ fn wait_exact_with(
     }
 }
 
-/// Opens a format-4 volume to serve requests, with the default replay bound, heap budget and
+/// Opens a format-5 volume to serve requests, with the default replay bound, heap budget and
 /// cache share.
 ///
 /// The volume owns the backing until it is dropped: a regular file is locked with
@@ -657,7 +657,7 @@ pub fn open_live(backing_path: impl AsRef<Path>) -> io::Result<Volume> {
     open_live_with_options(backing_path, VolumeOpenOptions::default())
 }
 
-/// Opens a format-4 volume to serve requests with the supplied replay, buffer, cache and heap
+/// Opens a format-5 volume to serve requests with the supplied replay, buffer, cache and heap
 /// configuration. Ownership is as for [`open_live`].
 pub fn open_live_with_options(
     backing_path: impl AsRef<Path>,
@@ -689,7 +689,7 @@ pub fn format(backing_path: impl AsRef<Path>, volume_bytes: u64) -> io::Result<(
     )
 }
 
-/// Formats a format-4 volume with explicit format-time options.
+/// Formats a format-5 volume with explicit format-time options.
 pub fn format_with_options(
     backing_path: impl AsRef<Path>,
     volume_bytes: u64,

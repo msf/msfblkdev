@@ -1,4 +1,4 @@
-//! ADR-08 format 4: codecs, log state, publication, recovery and the engine.
+//! Format 5 (ADR-12, on the ADR-08 design): codecs, log state, publication, recovery and the engine.
 #![forbid(unsafe_code)]
 
 use crate::{BLOCK_SIZE, MAXIMUM_PAYLOAD_BLOCKS, invalid_data, read_u32, read_u64};
@@ -34,7 +34,7 @@ pub(crate) mod volume;
 
 pub(crate) use geometry::Geometry;
 
-pub(crate) const VERSION: u8 = 4;
+pub(crate) const VERSION: u8 = 5;
 pub(crate) const RECORD_MAGIC: &[u8; 4] = b"VBLF";
 pub(crate) const DESCRIPTOR_MAGIC: &[u8; 4] = b"VBLC";
 /// Every 4 KiB metadata block ends with its XXH3-64 checksum.
@@ -57,11 +57,15 @@ pub(crate) enum RecordKind {
     Data = 1,
     MappingPage = 2,
     SegmentTablePage = 3,
-    SegmentLink = 4,
+    /// Closes a segment of the User head.
+    UserSegmentLink = 4,
     BackingGrowth = 5,
-    // 6 is reserved for a future compressed record (ADR-09); format-4 readers reject it.
+    // 6 is reserved for a future compressed record (ADR-09); format-5 readers reject it.
     LbaDiscard = 7,
-    MappingIndexPage = 8,
+    MappingDirectIndexPage = 8,
+    MappingIndirectIndexPage = 9,
+    /// Closes a segment of the Relocation head.
+    RelocationSegmentLink = 10,
 }
 
 impl TryFrom<u8> for RecordKind {
@@ -72,11 +76,13 @@ impl TryFrom<u8> for RecordKind {
             1 => Ok(Self::Data),
             2 => Ok(Self::MappingPage),
             3 => Ok(Self::SegmentTablePage),
-            4 => Ok(Self::SegmentLink),
+            4 => Ok(Self::UserSegmentLink),
             5 => Ok(Self::BackingGrowth),
             7 => Ok(Self::LbaDiscard),
-            8 => Ok(Self::MappingIndexPage),
-            _ => Err(invalid_data("unknown or reserved format-4 record kind")),
+            8 => Ok(Self::MappingDirectIndexPage),
+            9 => Ok(Self::MappingIndirectIndexPage),
+            10 => Ok(Self::RelocationSegmentLink),
+            _ => Err(invalid_data("unknown or reserved format-5 record kind")),
         }
     }
 }
@@ -84,6 +90,33 @@ impl TryFrom<u8> for RecordKind {
 impl RecordKind {
     pub(crate) const fn is_data(self) -> bool {
         matches!(self, Self::Data)
+    }
+
+    /// The kind of the link that closes a segment of `head`.
+    pub(crate) const fn segment_link(head: HeadId) -> Self {
+        match head {
+            HeadId::User => Self::UserSegmentLink,
+            HeadId::Relocation => Self::RelocationSegmentLink,
+        }
+    }
+
+    /// The head whose segment a link of this kind closes; `None` for every other kind.
+    pub(crate) const fn link_head(self) -> Option<HeadId> {
+        match self {
+            Self::UserSegmentLink => Some(HeadId::User),
+            Self::RelocationSegmentLink => Some(HeadId::Relocation),
+            Self::Data
+            | Self::MappingPage
+            | Self::SegmentTablePage
+            | Self::BackingGrowth
+            | Self::LbaDiscard
+            | Self::MappingDirectIndexPage
+            | Self::MappingIndirectIndexPage => None,
+        }
+    }
+
+    pub(crate) const fn is_segment_link(self) -> bool {
+        self.link_head().is_some()
     }
 }
 
@@ -347,16 +380,18 @@ mod tests {
             RecordKind::Data,
             RecordKind::MappingPage,
             RecordKind::SegmentTablePage,
-            RecordKind::SegmentLink,
+            RecordKind::UserSegmentLink,
             RecordKind::BackingGrowth,
             RecordKind::LbaDiscard,
-            RecordKind::MappingIndexPage,
+            RecordKind::MappingDirectIndexPage,
+            RecordKind::MappingIndirectIndexPage,
+            RecordKind::RelocationSegmentLink,
         ] {
             let expected = header(kind, 100, 101 + usize::from(kind.is_data()) as u32);
             let mut bytes = [0xff; BLOCK_SIZE];
             expected.encode(&mut bytes);
             seal_block(&mut bytes);
-            assert_eq!(&bytes[..8], &[b'V', b'B', b'L', b'F', 4, kind as u8, 0, 0]);
+            assert_eq!(&bytes[..8], &[b'V', b'B', b'L', b'F', 5, kind as u8, 0, 0]);
             assert_eq!(&bytes[8..16], &[8, 7, 6, 5, 4, 3, 2, 1]);
             assert_eq!(&bytes[16..24], &42_u64.to_le_bytes());
             assert_eq!(&bytes[24..28], &100_u32.to_le_bytes());
@@ -368,7 +403,7 @@ mod tests {
             assert_eq!(RecordHeader::decode(&bytes).unwrap(), expected);
             assert_eq!(RecordKind::try_from(kind as u8).unwrap(), kind);
         }
-        for value in [0, 6, 9, 255] {
+        for value in [0, 6, 11, 255] {
             assert!(RecordKind::try_from(value).is_err(), "kind {value}");
         }
         assert_eq!(HeadId::try_from(0).unwrap(), HeadId::User);
@@ -381,7 +416,7 @@ mod tests {
         let mut original = [0; BLOCK_SIZE];
         header(RecordKind::Data, 100, 102).encode(&mut original);
         seal_block(&mut original);
-        for (offset, value) in [(0, 0), (4, 3), (4, 5), (5, 0), (5, 6), (6, 1), (7, 1)] {
+        for (offset, value) in [(0, 0), (4, 4), (4, 6), (5, 0), (5, 6), (6, 1), (7, 1)] {
             let mut bytes = original;
             bytes[offset] = value;
             seal_block(&mut bytes);
@@ -408,7 +443,7 @@ mod tests {
         let after_link = header(RecordKind::Data, 65, 68);
         assert_eq!(after_link.start(geometry).unwrap(), 66);
         assert_eq!(after_link.payload_count(geometry).unwrap(), 2);
-        let metadata = header(RecordKind::SegmentLink, 75, 76);
+        let metadata = header(RecordKind::UserSegmentLink, 75, 76);
         assert_eq!(metadata.payload_count(geometry).unwrap(), 0);
         let first_metadata = header(RecordKind::MappingPage, 65, 66);
         assert_eq!(first_metadata.payload_count(geometry).unwrap(), 0);
@@ -444,7 +479,7 @@ mod tests {
                 .is_err()
         );
         assert!(
-            header(RecordKind::SegmentLink, 70, 72)
+            header(RecordKind::UserSegmentLink, 70, 72)
                 .payload_count(geometry)
                 .is_err()
         );
@@ -480,7 +515,7 @@ mod tests {
     #[test]
     fn metadata_trailer_separates_framing_from_body_integrity() {
         let geometry = geometry();
-        let expected = header(RecordKind::SegmentLink, 70, 71);
+        let expected = header(RecordKind::UserSegmentLink, 70, 71);
         let mut bytes = [0; BLOCK_SIZE];
         expected.encode(&mut bytes);
         bytes[32..36].copy_from_slice(&3_u32.to_le_bytes());
@@ -510,7 +545,7 @@ mod tests {
         bytes[5] = 6;
         assert!(unsupported_record(&bytes));
         bytes[5] = 4;
-        bytes[4] = 3;
+        bytes[4] = 4;
         assert!(unsupported_record(&bytes));
     }
 }

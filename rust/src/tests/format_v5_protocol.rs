@@ -1,4 +1,4 @@
-//! File-backed tests of the format-4 on-disk protocol below the public engine.
+//! File-backed tests of the format-5 on-disk protocol below the public engine.
 use super::*;
 use crate::format_v5::{
     HeadId, NO_PREVIOUS_BOUNDARY, RecordHeader, RecordKind, checkpoint_load,
@@ -501,7 +501,7 @@ fn torn_data_footer_ends_the_prefix_but_torn_metadata_fails_closed() -> io::Resu
     assert_eq!(log.segments.state(0), SegmentState::Sealed);
     drop(log);
     let good = fixture.read_block(link_block)?;
-    assert_eq!(good[5], RecordKind::SegmentLink as u8);
+    assert_eq!(good[5], RecordKind::UserSegmentLink as u8);
     fixture.corrupt_block(link_block, 33)?;
     let mut reopened = fixture.load()?;
     let mut live = reopened.live_blocks;

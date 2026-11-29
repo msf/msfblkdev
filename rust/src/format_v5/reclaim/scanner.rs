@@ -2,8 +2,7 @@
 use super::{Entry, MetadataKind, ProposalBuffer};
 use crate::format_v5::{
     FIRST_SEGMENT_BLOCK, Geometry, NO_PREVIOUS_BOUNDARY, RecordHeader, RecordKind,
-    data_record::DataRecord, decode_metadata_framing, index_page::MappingIndexLevel,
-    looks_like_record,
+    data_record::DataRecord, decode_metadata_framing, looks_like_record,
 };
 use crate::{
     AlignedBlock, BLOCK_SIZE, MAXIMUM_PAYLOAD_BLOCKS,
@@ -145,7 +144,7 @@ impl Scanner {
                     cursor.last_boundary = header.boundary;
                     cursor.last_lsn = header.lsn;
                     position = header.boundary + 1;
-                    if header.kind == RecordKind::SegmentLink {
+                    if header.kind.is_segment_link() {
                         cursor.done = true;
                         break;
                     }
@@ -214,7 +213,7 @@ impl Scanner {
             return Ok(None);
         }
         let entry = match header.kind {
-            RecordKind::SegmentLink => {
+            RecordKind::UserSegmentLink | RecordKind::RelocationSegmentLink => {
                 if header.lsn != cursor.seal_lsn {
                     return Err(invalid_data("victim link does not carry its seal LSN"));
                 }
@@ -225,11 +224,13 @@ impl Scanner {
                 page_id: read_u32(block, 32),
                 source_block: position,
             }),
-            RecordKind::MappingIndexPage => Some(Entry::Metadata {
-                kind: match MappingIndexLevel::try_from(block[36])? {
-                    MappingIndexLevel::Direct => MetadataKind::Direct,
-                    MappingIndexLevel::Indirect => MetadataKind::Indirect,
-                },
+            RecordKind::MappingDirectIndexPage => Some(Entry::Metadata {
+                kind: MetadataKind::Direct,
+                id: read_u32(block, 32),
+                source_block: position,
+            }),
+            RecordKind::MappingIndirectIndexPage => Some(Entry::Metadata {
+                kind: MetadataKind::Indirect,
                 id: read_u32(block, 32),
                 source_block: position,
             }),

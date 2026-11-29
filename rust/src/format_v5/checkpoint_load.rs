@@ -1,4 +1,4 @@
-//! Root selection and complete candidate validation before any format-4 write.
+//! Root selection and complete candidate validation before any format-5 write.
 use super::{
     Geometry, HeadId,
     descriptor::{CheckpointDescriptor, CheckpointSlot},
@@ -85,7 +85,7 @@ pub(crate) fn load(
             Err(error) => return Err(error),
         }
     }
-    Err(invalid_data("no valid format-4 checkpoint"))
+    Err(invalid_data("no valid format-5 checkpoint"))
 }
 
 /// Aligned buffers for one batch of checkpoint page reads.

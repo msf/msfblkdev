@@ -276,7 +276,7 @@ fn format_writes_valid_empty_checkpoint_roots() -> io::Result<()> {
 #[test]
 fn format_three_images_are_rejected_without_modification() -> io::Result<()> {
     // A captured format-3 descriptor pair from v1.2.3 (green slot, then blue), sealed with the
-    // inherited full-block checksum. Only the version byte and layout differ from format 4.
+    // inherited full-block checksum. Only the version byte and layout differ from format 5.
     let backing = TemporaryBacking::new()?;
     backing.create_sized(64 * BLOCK_SIZE as u64)?;
     let file = OpenOptions::new().write(true).open(&backing.0)?;

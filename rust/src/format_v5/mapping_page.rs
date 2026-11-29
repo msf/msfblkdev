@@ -5,7 +5,7 @@ use crate::mapping_cache::{ENTRIES_PER_PAGE, MappingEntries};
 use crate::{BLOCK_SIZE, invalid_data, read_u32, read_u64};
 use std::io;
 
-// ADR-07's explicit offsets, unchanged in format 4; native MappingEntries is never cast to bytes.
+// ADR-07's explicit offsets, unchanged in format 5; native MappingEntries is never cast to bytes.
 const PAGE_ID_OFFSET: usize = 32;
 const ADDRESS_OFFSET: usize = 40;
 const PAYLOAD_CHECKSUM_OFFSET: usize = 1384;
@@ -25,7 +25,7 @@ pub(crate) struct PageExpectation {
     pub(crate) maximum_lsn: u64,
 }
 
-/// Validates entry arrays against the volume geometry. Format 4 addresses can precede or
+/// Validates entry arrays against the volume geometry. Format 5 addresses can precede or
 /// follow the snapshot because segments are reused; every nonzero address lies in a segment.
 pub(crate) fn validate_entries(
     entries: &MappingEntries,
@@ -146,7 +146,7 @@ mod tests {
     fn fixture() -> (MappingPageRecord, PageExpectation) {
         let geometry = Geometry::new(673, 2 + 4 * 256, 256).unwrap();
         let mut entries = MappingEntries::zeroed();
-        // Format 4 lets a snapshot point behind or ahead of itself.
+        // Format 5 lets a snapshot point behind or ahead of itself.
         entries.physical_addr[0] = 2;
         entries.payload_checksum[0] = 0x0102_0304_0506_0708;
         entries.physical_addr[1] = 2 + 4 * 256 - 1;
@@ -177,7 +177,7 @@ mod tests {
         let (record, expected) = fixture();
         let mut bytes = [0xff; BLOCK_SIZE];
         record.encode(expected.geometry, &mut bytes).unwrap();
-        assert_eq!(bytes[4], 4);
+        assert_eq!(bytes[4], 5);
         assert_eq!(bytes[5], 2);
         assert_eq!(&bytes[32..40], &[1, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(&bytes[40..44], &[2, 0, 0, 0]);
