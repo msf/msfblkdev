@@ -3,7 +3,8 @@ use super::*;
 #[test]
 fn public_cache_configuration_reports_requested_and_effective_capacity() -> io::Result<()> {
     let backing = TemporaryBacking::new()?;
-    let logical_blocks = 673_u32;
+    // Three mapping pages, the last holding one entry.
+    let logical_blocks = 2 * PAGE + 1;
     format_segments(&backing, logical_blocks, 8, TINY_SEGMENT_BLOCKS)?;
     // Without an explicit budget the cache takes the remaining heap, capped at three pages.
     for (budget, capacity, hits, misses) in
@@ -27,13 +28,13 @@ fn public_cache_configuration_reports_requested_and_effective_capacity() -> io::
         assert_eq!(initial.cache.sizing.capacity, capacity);
         // Three snapshot pointers, one direct-page pointer and one dirty flag.
         assert_eq!(initial.index_bytes, 3 * 4 + 4 + 1);
-        assert!(initial.cache.sizing.allocated_bytes >= capacity * 4032);
+        assert!(initial.cache.sizing.allocated_bytes >= capacity * 4048);
         assert_eq!(initial.cache.counters.foreground.hit_rate(), None);
         let budget_report = volume.heap_budget();
         assert!(budget_report.allocated_bytes() <= budget_report.total_bytes);
         assert_eq!(budget_report.total_bytes, MINIMUM_HEAP_BYTES);
         let mut bytes = [0xff; BLOCK_SIZE];
-        for lba in [0, 0, 336, 672, 0] {
+        for lba in [0, 0, PAGE, 2 * PAGE, 0] {
             volume.read_block(lba, &mut bytes)?;
             assert_eq!(bytes, [0; BLOCK_SIZE]);
         }
@@ -149,7 +150,7 @@ fn open_reconstructs_empty_volume_and_requires_matching_roots() -> io::Result<()
         mapping_arrays(&volume)?
             .1
             .iter()
-            .all(|checksum| *checksum == 0)
+            .all(|checksum| *checksum == crate::PayloadChecksum::ZERO)
     );
     assert_eq!(last_lsn(&volume), FORMAT_LSN);
     assert_eq!(volume.log.checkpoint_lsn(), FORMAT_LSN);

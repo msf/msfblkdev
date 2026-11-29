@@ -744,9 +744,9 @@ fn cleaner_follows_backing_growth_at_runtime_and_after_replay() -> io::Result<()
 fn metadata_only_stuck_victim() -> io::Result<(TemporaryBacking, Volume)> {
     let backing = fixture(1024, SEGMENTS)?;
     let mut volume = open_live_with_options(&backing.0, options(1))?;
-    // Two pages: LBA 0 (page 0) and LBA 400 (page 1) share segment 0 with their snapshots.
+    // Two pages: LBA 0 (page 0) and LBA PAGE + 64 (page 1) share segment 0 with their snapshots.
     volume.write_block(0, &value(1))?;
-    volume.write_block(400, &value(2))?;
+    volume.write_block(PAGE + 64, &value(2))?;
     volume.close()?;
     let mut volume = open_live_with_options(&backing.0, options(1))?;
     let snapshot = volume.log.index.snapshot_block(1);
@@ -757,7 +757,7 @@ fn metadata_only_stuck_victim() -> io::Result<(TemporaryBacking, Volume)> {
     );
     // Make page 1 resident and clean, then kill segment 0's payloads without touching page 1.
     let mut bytes = [0; BLOCK_SIZE];
-    volume.read_block(400, &mut bytes)?;
+    volume.read_block(PAGE + 64, &mut bytes)?;
     for round in 1..=4_u32 {
         volume.write_block(0, &value(10 + round))?;
         volume.write_block(1, &value(20 + round))?;
@@ -767,7 +767,7 @@ fn metadata_only_stuck_victim() -> io::Result<(TemporaryBacking, Volume)> {
     assert!(volume.log.segments.metadata_blocks(0) > 0);
     let steps = drain(&mut volume, SelectionMode::Pressure, 200)?;
     settle(&mut volume)?;
-    // The scan copied LBA 400 and dirtied page 1, so its snapshot in segment 0 stays current
+    // The scan copied LBA PAGE + 64 and dirtied page 1, so its snapshot in segment 0 stays current
     // until a publication re-emits it: the victim is stuck, not lost.
     assert_eq!(
         volume.log.segments.state(0),
@@ -797,7 +797,7 @@ fn pressure_publishes_a_metadata_only_victim_without_reopen() -> io::Result<()> 
     volume.close()?;
     let mut reopened = open_live_with_options(&backing.0, options(1))?;
     let mut bytes = [0; BLOCK_SIZE];
-    for (lba, expected) in [(0, 14), (1, 24), (2, 42), (400, 2)] {
+    for (lba, expected) in [(0, 14), (1, 24), (2, 42), (PAGE + 64, 2)] {
         reopened.read_block(lba, &mut bytes)?;
         assert_eq!(bytes, value(expected));
     }
@@ -833,7 +833,7 @@ fn victim_left_with_only_current_metadata_is_released_after_the_next_publication
         stats.segments_freed > 0 || volume.log.segments.state(0) == SegmentState::Open,
         "{stats:?}"
     );
-    volume.read_block(400, &mut bytes)?;
+    volume.read_block(PAGE + 64, &mut bytes)?;
     assert_eq!(bytes, value(2));
     volume.read_block(0, &mut bytes)?;
     assert_eq!(bytes, value(14));
@@ -1003,8 +1003,8 @@ fn active_cleaner_cleans_a_log_where_no_segment_is_a_quarter_dead() -> io::Resul
 /// cleaner stalls after one window of victims, and one segment of user writes lets it try again.
 #[test]
 fn active_cleaner_stalls_without_net_gain_until_a_segment_of_user_writes() -> io::Result<()> {
-    // 400 segments of 64 blocks: the latch starts below 13 free segments; this fill leaves 11.
-    const VOLUME_BLOCKS: u32 = 23_250;
+    // 400 segments of 64 blocks: this fill leaves fewer free segments than the latch start.
+    const VOLUME_BLOCKS: u32 = 23_498;
     // Bounded: one window is eight victims of a selection, a window and two publications each.
     const MAXIMUM_STEPS: usize = 1000;
     let backing = TemporaryBacking::new()?;
@@ -1075,7 +1075,7 @@ fn active_cleaner_stalls_without_net_gain_until_a_segment_of_user_writes() -> io
 #[test]
 fn active_cleaner_starts_victims_below_the_victim_floor_then_pauses() -> io::Result<()> {
     // 400 segments of 64 blocks: this fill leaves fewer free segments than a victim start needs.
-    const VOLUME_BLOCKS: u32 = 23_800;
+    const VOLUME_BLOCKS: u32 = 24_048;
     // Bounded: a few victims of a selection, a window and two publications each, then the
     // selection that finds nothing more to start.
     const MAXIMUM_STEPS: usize = 1000;
@@ -1092,7 +1092,11 @@ fn active_cleaner_starts_victims_below_the_victim_floor_then_pauses() -> io::Res
     volume.flush()?;
     let free = volume.log.segments.allocatable_count();
     assert!(volume.active_cleaner(), "the latch is on: {free} free");
-    assert!(free < volume.victim_floor(), "{free} free");
+    assert!(
+        free < volume.victim_floor(),
+        "{free} free, floor {}",
+        volume.victim_floor()
+    );
     let mut last = MaintenanceStep::Idle;
     for _ in 0..MAXIMUM_STEPS {
         last = volume.maintain(SelectionMode::Active)?;

@@ -3,7 +3,7 @@
 use super::*;
 use crate::io_accounting::{Reader, Writer};
 
-/// 1,500 mapping pages in eight 2,048-block segments: up to four full records fit segment 0.
+/// 1,500 mapping pages in eight 4,096-block segments: up to eight full records fit segment 0.
 const PAGES: u32 = 1500;
 /// A buffer of four full records.
 const BUFFER_BLOCKS: u64 = 4 * crate::MAXIMUM_PAYLOAD_BLOCKS as u64;
@@ -29,7 +29,7 @@ fn options_for(buffer_blocks: u64) -> VolumeOpenOptions {
 /// Distinct LBAs spread over the volume, one payload each, then one flush.
 fn release(volume: &mut Volume, payloads: u32) -> io::Result<()> {
     for index in 0..payloads {
-        let lba = (index * 7919) % (PAGES * 336);
+        let lba = (index * 7919) % (PAGES * PAGE);
         let mut block = [0; BLOCK_SIZE];
         block[..4].copy_from_slice(&index.to_le_bytes());
         volume.write_block(lba, &block)?;
@@ -41,15 +41,24 @@ fn release(volume: &mut Volume, payloads: u32) -> io::Result<()> {
 /// is the serial reference.
 #[test]
 fn grouped_and_serial_releases_write_identical_backings() -> io::Result<()> {
-    // 2,028 payloads are six records: two groups, so the loop over groups runs twice.
-    for payloads in [1, 338, 339, 676, 1013, 1352, 2028] {
-        let options = options_for(if payloads > 1352 {
+    // Six full records are two groups, so the loop over groups runs twice.
+    let full = RECORD_PAYLOADS;
+    for payloads in [
+        1,
+        full,
+        full + 1,
+        2 * full,
+        3 * full - 1,
+        4 * full,
+        6 * full,
+    ] {
+        let options = options_for(if payloads > 4 * full {
             LARGE_BUFFER_BLOCKS
         } else {
             BUFFER_BLOCKS
         });
         let grouped = TemporaryBacking::new()?;
-        format_segments(&grouped, PAGES * 336, 8, 2048)?;
+        format_segments(&grouped, PAGES * PAGE, 8, 4096)?;
         let serial = TemporaryBacking::new()?;
         std::fs::copy(&grouped.0, &serial.0)?;
         let mut volume = open_live_with_options(&grouped.0, options)?;
@@ -73,7 +82,7 @@ fn grouped_and_serial_releases_write_identical_backings() -> io::Result<()> {
         volume.close()?;
         assert_eq!(
             records,
-            u64::from(payloads.div_ceil(338)),
+            u64::from(payloads.div_ceil(RECORD_PAYLOADS)),
             "{payloads} payloads"
         );
         assert!(
@@ -85,16 +94,16 @@ fn grouped_and_serial_releases_write_identical_backings() -> io::Result<()> {
 }
 
 #[test]
-fn a_default_buffer_holds_three_full_records_and_releases_them_when_full() -> io::Result<()> {
+fn a_default_buffer_holds_two_full_records_and_releases_them_when_full() -> io::Result<()> {
     let backing = TemporaryBacking::new()?;
-    format_segments(&backing, PAGES * 336, 8, 2048)?;
+    format_segments(&backing, PAGES * PAGE, 8, 4096)?;
     let options = VolumeOpenOptions {
         write_buffer_bytes: crate::DEFAULT_FORMAT_WRITE_BUFFER_BYTES,
         ..VolumeOpenOptions::default()
     };
     let mut volume = open_live_with_options(&backing.0, options)?;
-    // 4 MiB is 1,024 blocks; open rounds it down to three records of 338 payloads.
-    let buffer_blocks = 3 * crate::MAXIMUM_PAYLOAD_BLOCKS as u32;
+    // 4 MiB is 1,024 blocks; open rounds it down to two records of 507 payloads.
+    let buffer_blocks = 2 * RECORD_PAYLOADS;
     assert_eq!(
         volume.heap_budget().write_buffer_bytes,
         u64::from(buffer_blocks) * BLOCK_SIZE as u64
@@ -103,7 +112,7 @@ fn a_default_buffer_holds_three_full_records_and_releases_them_when_full() -> io
         volume.write_block(index * 7, &[1; BLOCK_SIZE])?;
         let full = index + 1 == buffer_blocks;
         let stats = volume.release_stats();
-        assert_eq!(stats.records, if full { 3 } else { 0 }, "write {index}");
+        assert_eq!(stats.records, if full { 2 } else { 0 }, "write {index}");
         assert_eq!(
             stats.payloads,
             if full { u64::from(buffer_blocks) } else { 0 }
@@ -118,13 +127,13 @@ fn a_default_buffer_holds_three_full_records_and_releases_them_when_full() -> io
 fn a_short_write_latches_and_installs_no_record_of_the_group() -> io::Result<()> {
     for failed in [0, 1, 2] {
         let backing = TemporaryBacking::new()?;
-        format_segments(&backing, PAGES * 336, 8, 2048)?;
+        format_segments(&backing, PAGES * PAGE, 8, 4096)?;
         let mut volume = open_live_with_options(&backing.0, options())?;
         let lsn = volume.log.next_lsn;
         let head = volume.log.head(HeadId::User);
         volume.backing_io.fail_batch_write = Some(failed);
         assert!(
-            release(&mut volume, 1013).is_err(),
+            release(&mut volume, 3 * RECORD_PAYLOADS - 1).is_err(),
             "three records, record {failed} short"
         );
         assert!(volume.failed);

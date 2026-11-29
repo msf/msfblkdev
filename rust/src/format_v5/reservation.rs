@@ -148,12 +148,14 @@ mod tests {
             }
         );
         assert_eq!(reservation.demanded_blocks(geometry), 3 + 1);
-        let lbas = [0, 1, 336, 2];
+        let lbas = [0, 1, ENTRIES_PER_PAGE as u32, 2];
         let reserve = Reservation::admit(&lbas, 2, 2, 3).unwrap();
         assert_eq!(reserve.total_blocks, 5 + 1 + 2 + 2);
         assert_eq!(reserve.demanded_blocks(geometry), 10 + 2);
         assert_eq!(
-            Reservation::admit(&lbas, 2, 2, 672).unwrap().total_blocks,
+            Reservation::admit(&lbas, 2, 2, 2 * ENTRIES_PER_PAGE as u32)
+                .unwrap()
+                .total_blocks,
             11
         );
         let same_page: Vec<_> = (0..335).collect();
@@ -189,7 +191,7 @@ mod tests {
             for entry in 0..6 {
                 let page = sequence % 3;
                 sequence /= 3;
-                lbas.push(page * 336 + entry);
+                lbas.push(page * ENTRIES_PER_PAGE as u32 + entry);
                 if !groups.contains(&page) {
                     groups.push(page);
                 }

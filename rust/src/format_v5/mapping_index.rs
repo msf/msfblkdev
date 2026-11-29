@@ -209,27 +209,27 @@ mod tests {
 
     #[test]
     fn snapshot_updates_dirty_their_direct_page_and_parents() {
-        // 100 GiB logical: 78 direct pages, one indirect page.
-        let geometry = Geometry::new(26_214_400, 2 + 100 * 2048, 2048).unwrap();
+        // 150 GiB logical: 77 direct pages, one indirect page.
+        let geometry = Geometry::new(39_321_600, 2 + 100 * 2048, 2048).unwrap();
         let mut index = MappingIndex::new(geometry).unwrap();
-        assert_eq!(index.allocated_bytes(), 78_020 * 4 + 78 * 4 + 4 + 78 + 1);
+        assert_eq!(index.allocated_bytes(), 77_711 * 4 + 77 * 4 + 4 + 77 + 1);
         assert_eq!(index.dirty_page_count(), 0);
         assert_eq!(index.set_snapshot_block(0, 5), 0);
-        assert_eq!(index.set_snapshot_block(78_019, 9), 0);
-        assert_eq!(index.dirty_direct_pages().collect::<Vec<_>>(), [0, 77]);
+        assert_eq!(index.set_snapshot_block(77_710, 9), 0);
+        assert_eq!(index.dirty_direct_pages().collect::<Vec<_>>(), [0, 76]);
         assert_eq!(index.dirty_indirect_pages().count(), 0);
-        let page = index.encode_direct(header(RecordKind::MappingDirectIndexPage, 1), 77);
-        assert_eq!(page.child_blocks[18], 9);
-        assert_eq!(page.child_blocks[19], 0);
+        let page = index.encode_direct(header(RecordKind::MappingDirectIndexPage, 1), 76);
+        assert_eq!(page.child_blocks[722], 9);
+        assert_eq!(page.child_blocks[723], 0);
         let mut bytes = [0; 4096];
         page.encode(geometry, &mut bytes).unwrap();
-        assert_eq!(index.direct_page_written(77, 2 + 2048), 0);
+        assert_eq!(index.direct_page_written(76, 2 + 2048), 0);
         assert_eq!(index.dirty_direct_pages().collect::<Vec<_>>(), [0]);
         assert_eq!(index.dirty_indirect_pages().collect::<Vec<_>>(), [0]);
         assert_eq!(index.direct_page_written(0, 2 + 2049), 0);
         assert_eq!(index.dirty_indirect_pages().collect::<Vec<_>>(), [0]);
         let indirect = index.encode_indirect(header(RecordKind::MappingIndirectIndexPage, 2), 0);
-        assert_eq!(indirect.child_blocks[77 - 64], 2 + 2048);
+        assert_eq!(indirect.child_blocks[76 - 64], 2 + 2048);
         indirect.encode(geometry, &mut bytes).unwrap();
         assert_eq!(index.indirect_page_written(0, 2 + 2050), 0);
         assert_eq!(index.dirty_page_count(), 0);
@@ -244,10 +244,10 @@ mod tests {
         // Loading rebuilds the same tree from decoded pages.
         let mut loaded = MappingIndex::new(geometry).unwrap();
         loaded.load_indirect(0, 2 + 2050, &indirect).unwrap();
-        assert_eq!(loaded.direct_block(77), 2 + 2048);
-        loaded.load_direct(77, 2 + 2048, &page).unwrap();
-        assert_eq!(loaded.snapshot_block(78_019), 9);
-        assert!(loaded.load_direct(76, 2 + 2048, &page).is_err());
+        assert_eq!(loaded.direct_block(76), 2 + 2048);
+        loaded.load_direct(76, 2 + 2048, &page).unwrap();
+        assert_eq!(loaded.snapshot_block(77_710), 9);
+        assert!(loaded.load_direct(75, 2 + 2048, &page).is_err());
         assert!(loaded.load_indirect(0, 2 + 2048, &page).is_err());
         assert_eq!(loaded.dirty_page_count(), 0);
         loaded.mark_direct_dirty(3);

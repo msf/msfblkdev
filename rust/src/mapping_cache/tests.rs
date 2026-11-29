@@ -1,4 +1,5 @@
 use super::*;
+use crate::PayloadChecksum;
 
 fn cache(pages: u32, slots: usize) -> MappingCache {
     let bytes = u64::from(pages) * ENTRIES_PER_PAGE as u64 * crate::BLOCK_SIZE as u64;
@@ -18,8 +19,8 @@ fn install(cache: &mut MappingCache, page: u32, access: Access) -> CachedPage<'_
 
 #[test]
 fn mapping_layout_and_empty_cache() {
-    assert_eq!(size_of::<MappingEntries>(), 4032);
-    assert_eq!(align_of::<MappingEntries>(), align_of::<u64>());
+    assert_eq!(size_of::<MappingEntries>(), 4048);
+    assert_eq!(align_of::<MappingEntries>(), align_of::<u32>());
     let cache = cache(4, 2);
     let snapshot = cache.snapshot();
     assert_eq!(snapshot.resident_slots, 0);
@@ -54,7 +55,7 @@ fn budget_rounding_minimum_and_page_cap() {
     assert!(minimum.allocated_bytes > 0);
     let capped = Sizing::new(logical, Some(u64::MAX)).unwrap();
     assert_eq!(capped.capacity, 100);
-    let partial = Sizing::new(337 * crate::BLOCK_SIZE as u64, Some(u64::MAX)).unwrap();
+    let partial = Sizing::new(507 * crate::BLOCK_SIZE as u64, Some(u64::MAX)).unwrap();
     assert_eq!(partial.page_count, 2);
     assert_eq!(partial.capacity, 2);
 }
@@ -127,7 +128,7 @@ fn synthetic_zero_page_is_a_clean_miss_then_a_hit() {
 fn dirty_protection_publication_and_retry_have_exact_counters() {
     let mut cache = cache(5, 2);
     install(&mut cache, 0, Access::Foreground)
-        .update(0, 10, 100)
+        .update(0, 10, PayloadChecksum(100))
         .unwrap();
     install(&mut cache, 1, Access::Recovery);
     assert!(matches!(
@@ -135,7 +136,7 @@ fn dirty_protection_publication_and_retry_have_exact_counters() {
         Ok(Acquisition::Resident(_))
     ));
     install(&mut cache, 2, Access::Foreground)
-        .update(0, 20, 200)
+        .update(0, 20, PayloadChecksum(200))
         .unwrap();
     assert!(cache.lookup.contains_key(&0));
     assert!(!cache.lookup.contains_key(&1));
@@ -190,7 +191,7 @@ fn dirty_protection_publication_and_retry_have_exact_counters() {
 
 #[test]
 fn invalid_updates_and_loads_preserve_contents_and_dirty_state() {
-    let mut cache = MappingCache::new(337 * 4096, Some(0)).unwrap();
+    let mut cache = MappingCache::new(507 * 4096, Some(0)).unwrap();
     assert!(matches!(
         cache.acquire(2, Access::Foreground),
         Err(CacheError::InvalidPage)
@@ -198,12 +199,18 @@ fn invalid_updates_and_loads_preserve_contents_and_dirty_state() {
     assert_eq!(cache.snapshot().counters, Counters::default());
     {
         let mut page = install(&mut cache, 1, Access::Foreground);
-        assert_eq!(page.update(1, 10, 1), Err(CacheError::InvalidEntry));
         assert_eq!(
-            page.update(usize::MAX, 10, 1),
+            page.update(1, 10, PayloadChecksum(1)),
             Err(CacheError::InvalidEntry)
         );
-        assert_eq!(page.update(0, 0, 1), Err(CacheError::InvalidMapping));
+        assert_eq!(
+            page.update(usize::MAX, 10, PayloadChecksum(1)),
+            Err(CacheError::InvalidEntry)
+        );
+        assert_eq!(
+            page.update(0, 0, PayloadChecksum(1)),
+            Err(CacheError::InvalidMapping)
+        );
         assert_eq!(page.entries(), &MappingEntries::zeroed());
     }
     assert_eq!(cache.snapshot().dirty_slots, 0);
@@ -211,14 +218,14 @@ fn invalid_updates_and_loads_preserve_contents_and_dirty_state() {
         panic!()
     };
     let mut invalid = MappingEntries::zeroed();
-    invalid.payload_checksum[0] = 5;
+    invalid.payload_checksum[0] = PayloadChecksum(5);
     assert!(matches!(
         vacant.install(invalid),
         Err(CacheError::InvalidMapping)
     ));
     assert!(cache.lookup.contains_key(&1));
     assert_eq!(cache.snapshot().counters.clean_evictions, 0);
-    let mut other = MappingCache::new(337 * 4096, Some(0)).unwrap();
+    let mut other = MappingCache::new(507 * 4096, Some(0)).unwrap();
     let Acquisition::Vacant(vacant) = other.acquire(1, Access::Foreground).unwrap() else {
         panic!()
     };
@@ -230,7 +237,7 @@ fn invalid_updates_and_loads_preserve_contents_and_dirty_state() {
     ));
     assert_eq!(other.snapshot().resident_slots, 0);
     install(&mut other, 1, Access::Foreground)
-        .update(0, 10, 0)
+        .update(0, 10, PayloadChecksum(0))
         .unwrap();
     assert_eq!(other.snapshot().dirty_slots, 1);
 }
@@ -292,9 +299,9 @@ fn deterministic_churn_matches_reference_mapping_without_allocation_growth() {
         assert_eq!(page.entries(), &expected[page_id as usize]);
         if seed & 1 != 0 {
             let entry = (step as usize) % ENTRIES_PER_PAGE;
-            page.update(entry, step + 1, u64::from(step)).unwrap();
+            page.update(entry, step + 1, PayloadChecksum(step)).unwrap();
             expected[page_id as usize].physical_addr[entry] = step + 1;
-            expected[page_id as usize].payload_checksum[entry] = u64::from(step);
+            expected[page_id as usize].payload_checksum[entry] = PayloadChecksum(step);
         }
         assert_eq!(cache.slots.as_ptr(), slot_pointer);
         assert_eq!(cache.lookup.allocation_size(), initial.lookup_bytes);
@@ -336,7 +343,7 @@ fn dirty_updates_pressure_retry_iteration_and_snapshots_do_not_allocate() {
     let mut cache = cache(3, 1);
     let (_, allocations) = crate::tests::allocations::measure(|| {
         install(&mut cache, 0, Access::Foreground)
-            .update(0, 10, 100)
+            .update(0, 10, PayloadChecksum(100))
             .unwrap();
         assert!(matches!(
             cache.acquire(0, Access::Foreground),
@@ -362,7 +369,7 @@ fn sorted_dirty_pages_and_prefetch_are_bounded_and_allocation_free() {
     let mut cache = cache(20, 4);
     for id in [9, 2, 7, 1] {
         install(&mut cache, id, Access::Foreground)
-            .update(0, id + 20, 0)
+            .update(0, id + 20, PayloadChecksum(0))
             .unwrap();
     }
     let before = cache.snapshot();
@@ -402,8 +409,8 @@ fn sorted_dirty_pages_and_prefetch_are_bounded_and_allocation_free() {
 fn dirty_count_follows_flag_changes_without_double_counting() {
     let mut cache = cache(4, 2);
     let mut page = install(&mut cache, 0, Access::Foreground);
-    page.update(0, 10, 100).unwrap();
-    page.update(1, 11, 101).unwrap();
+    page.update(0, 10, PayloadChecksum(100)).unwrap();
+    page.update(1, 11, PayloadChecksum(101)).unwrap();
     page.mark_dirty();
     assert_eq!(
         cache.dirty_count(),
@@ -415,7 +422,7 @@ fn dirty_count_follows_flag_changes_without_double_counting() {
     let Ok(Acquisition::Resident(mut resident)) = cache.acquire(1, Access::Foreground) else {
         panic!("page 1 stays resident")
     };
-    resident.update(0, 12, 102).unwrap();
+    resident.update(0, 12, PayloadChecksum(102)).unwrap();
     assert_eq!(
         cache.dirty_count(),
         2,
@@ -429,7 +436,7 @@ fn dirty_count_follows_flag_changes_without_double_counting() {
     let Ok(Acquisition::Resident(mut resident)) = cache.acquire(2, Access::Foreground) else {
         panic!("page 2 is resident")
     };
-    resident.update(0, 13, 103).unwrap();
+    resident.update(0, 13, PayloadChecksum(103)).unwrap();
     assert_eq!(cache.dirty_count(), 1);
     assert_eq!(cache.snapshot().dirty_slots, 1);
     cache.reset();

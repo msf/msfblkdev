@@ -41,7 +41,17 @@ fn batch_boundary(payloads: u32) -> io::Result<()> {
 
 #[test]
 fn releases_at_record_boundaries_and_replays_multi_record_windows() -> io::Result<()> {
-    for payloads in [1, 2, 335, 336, 337, 337, 338, 339, 676] {
+    let record = RECORD_PAYLOADS;
+    for payloads in [
+        1,
+        2,
+        PAGE - 1,
+        PAGE,
+        PAGE + 1,
+        record,
+        record + 1,
+        2 * record,
+    ] {
         batch_boundary(payloads)?;
     }
     Ok(())
@@ -49,7 +59,7 @@ fn releases_at_record_boundaries_and_replays_multi_record_windows() -> io::Resul
 
 #[test]
 fn release_stats_report_batch_occupancy_and_footer_ratio() -> io::Result<()> {
-    let payloads = 340_u32;
+    let payloads = RECORD_PAYLOADS + 2;
     let (backing, options, _) = buffered_volume(payloads)?;
     let mut volume = open_live_with_options(&backing.0, options)?;
     for lba in 0..payloads {
@@ -57,10 +67,10 @@ fn release_stats_report_batch_occupancy_and_footer_ratio() -> io::Result<()> {
     }
     volume.flush()?;
     let stats = volume.release_stats();
-    // Packing splits 340 payloads into 338 + 2.
+    // Packing splits the payloads into one full record and one of two payloads.
     assert_eq!(stats.payloads, u64::from(payloads));
     assert_eq!(stats.records, 2);
-    assert_eq!(stats.payload_histogram[6], 1, "one 338-payload record");
+    assert_eq!(stats.payload_histogram[6], 1, "one full record");
     assert_eq!(stats.payload_histogram[1], 1, "one 2-payload record");
     let ratio = (stats.footer_bytes + stats.payload_bytes) as f64 / stats.payload_bytes as f64;
     assert!(
@@ -68,7 +78,7 @@ fn release_stats_report_batch_occupancy_and_footer_ratio() -> io::Result<()> {
         "batched footer ratio {ratio} should be near 1.0"
     );
     assert!(stats.full_releases >= 1);
-    assert_eq!(volume.log.writes.user_payload_blocks, 340);
+    assert_eq!(volume.log.writes.user_payload_blocks, u64::from(payloads));
     assert_eq!(volume.log.writes.user_footer_blocks, 2);
     volume.close()
 }

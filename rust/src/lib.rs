@@ -52,7 +52,8 @@ const DESCRIPTOR_FSYNC_COMPLETE_FAILPOINT: &str = "descriptor-fsync-complete";
 const BLOCK_SIZE: usize = 4096;
 const MAX_VOLUME_BLOCKS: u64 = 1 << 31;
 const MAX_BACKING_BLOCKS: u64 = u32::MAX as u64 + 1;
-const MAXIMUM_RECORD_BLOCKS: u64 = 339;
+/// The largest data record: 507 payloads, then the footer that names them (ADR-12).
+const MAXIMUM_RECORD_BLOCKS: u64 = 508;
 const MAXIMUM_PAYLOAD_BLOCKS: usize = MAXIMUM_RECORD_BLOCKS as usize - 1;
 // Library default: a one-block window makes every write its own record (write-through).
 // The ublk daemon opts into a larger write-back buffer through VolumeOpenOptions.
@@ -169,7 +170,7 @@ pub struct ReleaseStats {
     pub pressure_releases: u64,
     /// Releases that submitted their records in groups instead of one at a time.
     pub grouped_releases: u64,
-    /// Payloads-per-record histogram: [1], [2], [3-8], [9-32], [33-128], [129-337], [338].
+    /// Payloads-per-record histogram: [1], [2], [3-8], [9-32], [33-128], [129-506], [507].
     pub payload_histogram: [u64; 7],
 }
 
@@ -185,7 +186,7 @@ impl ReleaseStats {
             3..=8 => 2,
             9..=32 => 3,
             33..=128 => 4,
-            129..=337 => 5,
+            129..MAXIMUM_PAYLOAD_BLOCKS => 5,
             _ => 6,
         };
         self.payload_histogram[bucket] += 1;
@@ -432,12 +433,45 @@ fn random_volume_id() -> io::Result<u64> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-fn payload_checksum(volume_id: u64, lba: u32, physical_block: u32, payload: &[u8]) -> u64 {
+/// The checksum of one payload block in format 5: the low 32 bits of
+/// XXH3-64(seed = volume_id, LE(lba) ‖ LE(physical_block) ‖ payload) (ADR-12).
+///
+/// LBAs, physical blocks and payload checksums are all 32 bits wide; this type keeps them apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct PayloadChecksum(u32);
+
+impl PayloadChecksum {
+    /// The checksum of every unmapped entry. A mapped payload can also have this value.
+    const ZERO: Self = Self(0);
+    const BYTES: usize = size_of::<u32>();
+
+    const fn to_le_bytes(self) -> [u8; Self::BYTES] {
+        self.0.to_le_bytes()
+    }
+
+    fn read(bytes: &[u8], offset: usize) -> Self {
+        Self(read_u32(bytes, offset))
+    }
+}
+
+impl std::fmt::LowerHex for PayloadChecksum {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::LowerHex::fmt(&self.0, formatter)
+    }
+}
+
+fn payload_checksum(
+    volume_id: u64,
+    lba: u32,
+    physical_block: u32,
+    payload: &[u8],
+) -> PayloadChecksum {
     let mut hasher = Xxh3::with_seed(volume_id);
     hasher.update(&lba.to_le_bytes());
     hasher.update(&physical_block.to_le_bytes());
     hasher.update(payload);
-    hasher.digest()
+    // Truncation keeps the low 32 bits on purpose.
+    PayloadChecksum(hasher.digest() as u32)
 }
 
 fn read_block_exact(

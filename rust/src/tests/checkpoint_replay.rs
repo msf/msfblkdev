@@ -84,7 +84,7 @@ fn clean_checkpoint_maps_each_lba_to_latest_payload_and_checksum() -> io::Result
         checksum_input[8..].copy_from_slice(&payload);
         assert_eq!(
             entries.payload_checksum[lba],
-            xxh3_64_with_seed(&checksum_input, volume_id)
+            crate::PayloadChecksum(xxh3_64_with_seed(&checksum_input, volume_id) as u32)
         );
     }
     assert_eq!(loaded.live_blocks, 2);
@@ -345,7 +345,7 @@ fn reconstructs_every_recovery_cursor_from_replayed_state() -> io::Result<()> {
 
 #[test]
 fn rejects_invalid_checkpoint_after_bytes_before_touching_backing() -> io::Result<()> {
-    const MINIMUM_CHECKPOINT_AFTER_BYTES: u64 = 339 * 4096;
+    const MINIMUM_CHECKPOINT_AFTER_BYTES: u64 = crate::MAXIMUM_RECORD_BLOCKS * 4096;
 
     assert_eq!(
         MINIMUM_CHECKPOINT_AFTER_BYTES,
@@ -414,15 +414,16 @@ fn rejects_invalid_checkpoint_after_bytes_before_touching_backing() -> io::Resul
 #[test]
 fn checkpoints_before_buffered_group_exceeding_replay_bound() -> io::Result<()> {
     let backing = TemporaryBacking::new()?;
-    format_segments(&backing, 336, 12, 256)?;
+    format_segments(&backing, PAGE, 12, 256)?;
     let options = VolumeOpenOptions {
-        checkpoint_after_bytes: 339 * BLOCK_SIZE as u64,
-        write_buffer_bytes: 160 * BLOCK_SIZE as u64,
+        checkpoint_after_bytes: crate::MAXIMUM_RECORD_BLOCKS * BLOCK_SIZE as u64,
+        // Two 241-block rounds fit one record window of replay; the third does not.
+        write_buffer_bytes: 240 * BLOCK_SIZE as u64,
         ..VolumeOpenOptions::default()
     };
     let mut volume = open_live_with_options(&backing.0, options)?;
     for round in 1..=3 {
-        for lba in 0..160 {
+        for lba in 0..240 {
             volume.write_block(lba, &[round; BLOCK_SIZE])?;
         }
         assert!(log_bytes_since_checkpoint(&volume) <= options.checkpoint_after_bytes);
@@ -433,9 +434,9 @@ fn checkpoints_before_buffered_group_exceeding_replay_bound() -> io::Result<()> 
     drop(volume);
     let mut reopened = open_live_with_options(&backing.0, options)?;
     let mut bytes = [0; BLOCK_SIZE];
-    for lba in 0..336 {
+    for lba in 0..PAGE {
         reopened.read_block(lba, &mut bytes)?;
-        assert_eq!(bytes, [if lba < 160 { 3 } else { 0 }; BLOCK_SIZE]);
+        assert_eq!(bytes, [if lba < 240 { 3 } else { 0 }; BLOCK_SIZE]);
     }
     reopened.close()
 }

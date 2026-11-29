@@ -409,7 +409,8 @@ impl Recovery<'_> {
                 if old == 0 {
                     continue;
                 }
-                page.update(entry, 0, 0).map_err(cache_error)?;
+                page.update(entry, 0, crate::PayloadChecksum::ZERO)
+                    .map_err(cache_error)?;
                 self.log.segments.remove_live(old)?;
                 self.stats.mapped_delta -= 1;
             }
@@ -446,7 +447,7 @@ impl Recovery<'_> {
     }
 
     /// Zeroes the rest of each head's open segment and persists it, so no record left by an
-    /// interrupted run can chain onto a later append. A 339-block window is not enough once a
+    /// interrupted run can chain onto a later append. A one-record window is not enough once a
     /// torn maximal record can hide a complete successor beyond it inside the same segment.
     fn sanitize(&mut self) -> io::Result<()> {
         for id in HeadId::ALL {

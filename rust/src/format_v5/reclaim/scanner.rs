@@ -277,7 +277,6 @@ impl Scanner {
                 slot,
                 lba,
                 source_block: physical,
-                checksum: record.checksums[index],
             });
         }
         Ok(())

@@ -228,14 +228,14 @@ mod tests {
         assert_eq!(partial.segment_count, 3);
         assert_eq!(partial.segment_area_end(), 14);
 
-        // 128 MiB logical: 98 pages, one direct page; 192 MiB backing with 16 MiB segments.
+        // 128 MiB logical: 65 pages, one direct page; 192 MiB backing with 16 MiB segments.
         let example = Geometry::new(32_768, 2 + 12 * 4096, 4096).unwrap();
-        assert_eq!((example.page_count, example.direct_pages), (98, 1));
-        assert_eq!(example.page_entries(97).unwrap(), 32_768 - 97 * 336);
-        assert!(example.page_entries(98).is_err());
-        assert_eq!(example.direct_slot(97), (0, 97));
+        assert_eq!((example.page_count, example.direct_pages), (65, 1));
+        assert_eq!(example.page_entries(64).unwrap(), 32_768 - 64 * 506);
+        assert!(example.page_entries(65).is_err());
+        assert_eq!(example.direct_slot(64), (0, 64));
         assert_eq!(example.direct_parent(0), DirectParent::Descriptor(0));
-        assert_eq!(example.direct_children(0), 98);
+        assert_eq!(example.direct_children(0), 65);
         assert_eq!(example.table_slot(11), (0, 11));
         assert_eq!(example.table_children(0), 12);
 
@@ -243,11 +243,11 @@ mod tests {
         let large = Geometry::new(1 << 31, 1 << 30, 4096).unwrap();
         assert_eq!(large.segment_count, 262_143);
         assert_eq!(large.table_pages, 583);
-        assert_eq!(large.page_count, 6_391_321);
-        assert_eq!(large.direct_pages, 6_310);
-        assert_eq!(large.indirect_pages, 7);
-        assert_eq!(large.direct_children(6_309), 6_391_321 - 6_309 * 1013);
-        assert_eq!(large.indirect_children(6), 6_310 - 64 - 6 * 1013);
+        assert_eq!(large.page_count, 4_244_039);
+        assert_eq!(large.direct_pages, 4_190);
+        assert_eq!(large.indirect_pages, 5);
+        assert_eq!(large.direct_children(4_189), 4_244_039 - 4_189 * 1013);
+        assert_eq!(large.indirect_children(4), 4_190 - 64 - 4 * 1013);
         assert_eq!(
             large.direct_parent(64),
             DirectParent::Indirect {
@@ -256,9 +256,9 @@ mod tests {
             }
         );
         assert_eq!(
-            large.direct_parent(64 + 1013 * 6 + 3),
+            large.direct_parent(64 + 1013 * 4 + 3),
             DirectParent::Indirect {
-                indirect: 6,
+                indirect: 4,
                 slot: 3
             }
         );

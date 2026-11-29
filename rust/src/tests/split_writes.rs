@@ -13,13 +13,13 @@ use ::io_uring::opcode;
 const PAGES: u32 = 1500;
 /// Four full records: one group.
 const PAYLOADS: u32 = 4 * crate::MAXIMUM_PAYLOAD_BLOCKS as u32;
-/// This machine's NVMe limit, 512 KiB: a full record is requests of 128, 128 and 83 blocks.
+/// This machine's NVMe limit, 512 KiB: a full record is requests of 128, 128, 128 and 124 blocks.
 const LIMIT_BLOCKS: u32 = 128;
 const RECORD_BLOCKS: u64 = crate::MAXIMUM_RECORD_BLOCKS;
 
 fn fixture() -> io::Result<TemporaryBacking> {
     let backing = TemporaryBacking::new()?;
-    format_segments(&backing, PAGES * 336, 8, 2048)?;
+    format_segments(&backing, PAGES * PAGE, 8, 2048)?;
     Ok(backing)
 }
 
@@ -43,7 +43,7 @@ fn options() -> VolumeOpenOptions {
 
 /// Distinct LBAs spread over the volume.
 fn lba(index: u32) -> u32 {
-    (index * 7919) % (PAGES * 336)
+    (index * 7919) % (PAGES * PAGE)
 }
 
 fn payload(index: u32) -> [u8; BLOCK_SIZE] {
@@ -96,14 +96,14 @@ fn a_record_over_the_limit_is_written_as_in_limit_requests_and_the_same_bytes() 
     write_payloads(&mut volume, 0..PAYLOADS)?;
     volume.close()?;
 
-    // Grouped: the four records' twelve requests go in one batch.
+    // Grouped: the four records' sixteen requests go in one batch.
     let mut volume = open_live_with_options(&grouped.0, options())?;
     split(&mut volume, LIMIT_BLOCKS, 0);
     write_payloads(&mut volume, 0..PAYLOADS)?;
     assert_eq!(volume.release_stats().grouped_releases, 1);
     let batches = observed(&mut volume);
     assert_eq!(batches.len(), 1, "{batches:?}");
-    assert_eq!(block_counts(&batches[0]), [128, 128, 83].repeat(4));
+    assert_eq!(block_counts(&batches[0]), [128, 128, 128, 124].repeat(4));
     assert_eq!(consecutive_blocks(&batches[0]), 4 * RECORD_BLOCKS);
     volume.close()?;
 
@@ -122,13 +122,13 @@ fn a_record_over_the_limit_is_written_as_in_limit_requests_and_the_same_bytes() 
     let records = observed(&mut volume);
     assert_eq!(records.len(), 4, "{records:?}");
     for record in &records {
-        assert_eq!(block_counts(record), [128, 128, 83]);
+        assert_eq!(block_counts(record), [128, 128, 128, 124]);
         assert_eq!(consecutive_blocks(record), RECORD_BLOCKS);
     }
-    // Twelve requests, each through the ledger.
+    // Sixteen requests, each through the ledger.
     assert_eq!(
         after.write_completed_operations - before.write_completed_operations,
-        12
+        16
     );
     volume.close()?;
 
@@ -149,22 +149,22 @@ fn chunk_boundaries_and_the_ring_bound_the_requests_of_a_group() -> io::Result<(
     write_payloads(&mut volume, 0..PAYLOADS)?;
     volume.close()?;
 
-    // 16-block requests within 17-block chunks: a record needs about 40 requests, so a batch
-    // of at most 64 holds one record.
+    // 32-block requests (the floor) within 33-block chunks: a record needs about 31 requests,
+    // so a batch of at most 64 holds two records.
     let mut volume = open_live_with_options(&backing.0, options())?;
-    split(&mut volume, 16, 17);
+    split(&mut volume, 32, 33);
     write_payloads(&mut volume, 0..PAYLOADS)?;
     let batches = observed(&mut volume);
-    assert_eq!(batches.len(), 4, "one record per batch");
+    assert_eq!(batches.len(), 2, "two records per batch");
     for batch in &batches {
         assert!(batch.len() <= crate::accounted_io::READ_BATCH_BLOCKS);
-        assert_eq!(consecutive_blocks(batch), RECORD_BLOCKS);
+        assert_eq!(consecutive_blocks(batch), 2 * RECORD_BLOCKS);
         for &(block, bytes) in batch {
             let last = block + bytes as u64 / BLOCK_SIZE as u64 - 1;
-            assert!(last - block < 16, "{block}: {bytes} bytes");
+            assert!(last - block < 32, "{block}: {bytes} bytes");
             assert_eq!(
-                block / 17,
-                last / 17,
+                block / 33,
+                last / 33,
                 "{block}: {bytes} bytes cross a chunk"
             );
         }
@@ -179,7 +179,7 @@ fn chunk_boundaries_and_the_ring_bound_the_requests_of_a_group() -> io::Result<(
 #[test]
 fn a_short_request_latches_and_installs_no_record_of_the_group() -> io::Result<()> {
     // The first and the last request of the first record, a middle one, and the last one.
-    for failed in [0, 2, 4, 11] {
+    for failed in [0, 3, 6, 15] {
         let backing = fixture()?;
         let mut volume = open_live_with_options(&backing.0, options())?;
         split(&mut volume, LIMIT_BLOCKS, 0);
@@ -188,7 +188,7 @@ fn a_short_request_latches_and_installs_no_record_of_the_group() -> io::Result<(
         volume.backing_io.fail_batch_write = Some(failed);
         assert!(write_payloads(&mut volume, 0..PAYLOADS).is_err());
         assert!(volume.failed);
-        assert_eq!(observed(&mut volume)[0].len(), 12);
+        assert_eq!(observed(&mut volume)[0].len(), 16);
         assert_eq!(
             volume.log.next_lsn, lsn,
             "request {failed}: no record committed"
@@ -306,12 +306,12 @@ fn checkpoint_batches_are_written_as_in_limit_requests_and_the_same_bytes() -> i
         ..VolumeOpenOptions::default()
     };
     let reference = TemporaryBacking::new()?;
-    format_segments(&reference, pages * 336, 8, 2048)?;
+    format_segments(&reference, pages * PAGE, 8, 2048)?;
     let backing = copy(&reference)?;
     for (path, limit) in [(&reference.0, None), (&backing.0, Some(LIMIT_BLOCKS))] {
         let mut volume = open_live_with_options(path, options)?;
         for page in 0..pages {
-            volume.write_block(page * 336, &payload(page))?;
+            volume.write_block(page * PAGE, &payload(page))?;
         }
         volume.flush()?;
         let Some(limit) = limit else {
@@ -338,7 +338,7 @@ fn checkpoint_batches_are_written_as_in_limit_requests_and_the_same_bytes() -> i
     Ok(())
 }
 
-/// The cleaner copies a victim's live payloads into records of up to 338 payloads. Such a
+/// The cleaner copies a victim's live payloads into records of up to 507 payloads. Such a
 /// relocation record is written as in-limit requests, and the copies read back after reopen.
 #[test]
 fn relocation_records_are_written_as_in_limit_requests() -> io::Result<()> {
@@ -369,7 +369,7 @@ fn relocation_records_are_written_as_in_limit_requests() -> io::Result<()> {
     assert!(
         writes
             .iter()
-            .any(|write| block_counts(write) == [128, 128, 83]),
+            .any(|write| block_counts(write) == [128, 128, 128, 124]),
         "a full relocation record: {writes:?}"
     );
     assert!(

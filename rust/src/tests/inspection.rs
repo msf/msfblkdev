@@ -183,7 +183,7 @@ fn check_refuses_a_backing_that_open_live_owns_and_info_reads_it() -> io::Result
 }
 
 #[test]
-fn inspection_rejects_a_backing_that_is_not_format_4() -> io::Result<()> {
+fn inspection_rejects_a_backing_that_is_not_format_5() -> io::Result<()> {
     let backing = TemporaryBacking::new()?;
     backing.create_sized(64 * BLOCK_SIZE as u64)?;
     for result in [
@@ -224,7 +224,7 @@ fn structure_blocks(path: &Path, view: &VolumeView) -> io::Result<Vec<(&'static 
     let page = read_raw(path, mapping)?;
     // A cold LBA: written once, so its payload sits in a sealed segment.
     let (lba, payload) = (HOT_BLOCKS..VOLUME_BLOCKS)
-        .map(|lba| (lba, read_u32(&page, 40 + lba as usize * 4)))
+        .map(|lba| (lba, read_u32(&page, 36 + lba as usize * 4)))
         .find(|&(_, block)| {
             let segment = geometry
                 .segment_of(block)
@@ -232,7 +232,7 @@ fn structure_blocks(path: &Path, view: &VolumeView) -> io::Result<Vec<(&'static 
             view.segments[segment as usize].state == SegmentState::Sealed
         })
         .ok_or_else(|| io::Error::other("no cold payload in a sealed segment"))?;
-    let footer = (payload + 1..payload + 340)
+    let footer = (payload + 1..=payload + crate::MAXIMUM_RECORD_BLOCKS as u32)
         .find(|&block| {
             read_raw(path, block).is_ok_and(|bytes| {
                 DataRecord::decode(&bytes, geometry, descriptor.volume_id)

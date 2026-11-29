@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(head.room(geometry), 7);
         let big = Geometry::new(1000, 2 + 4 * 1024, 1024).unwrap();
         let fresh = Head::opened(HeadId::Relocation, 1, big).unwrap();
-        assert_eq!(fresh.payload_room(big), 338);
+        assert_eq!(fresh.payload_room(big), 507);
     }
 
     #[test]
@@ -313,11 +313,11 @@ mod tests {
         assert_eq!(plan_append(geometry, 0, 0, 0), AppendPlan::default());
         let big = Geometry::new(1000, 2 + 4 * 1024, 1024).unwrap();
         let plan = plan_append(big, 1023, 1500, 0);
-        // 338 + 338 + 338 = 1014 payloads plus three footers fill 1017 blocks, leaving 6: five
-        // more payloads and a footer fit exactly, then a link and the last 481 payloads.
-        assert_eq!(plan.records, 4 + 2);
+        // 507 + 507 = 1014 payloads plus two footers fill 1016 blocks, leaving 7: six more
+        // payloads and a footer fit exactly, then a link and the last 480 payloads.
+        assert_eq!(plan.records, 3 + 1);
         assert_eq!(plan.links, 1);
-        assert_eq!(plan.blocks, 1500 + 6 + 1);
+        assert_eq!(plan.blocks, 1500 + 4 + 1);
     }
 
     #[test]

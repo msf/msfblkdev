@@ -12,14 +12,19 @@ const FORMAT_VERSION: u8 = crate::format_v5::VERSION;
 const FOOTER_MAGIC: &[u8; 4] = b"VBLF";
 const RECORD_KIND_WRITE: u8 = 1;
 const FOOTER_LBA_OFFSET: usize = 32;
-const FOOTER_PAYLOAD_CHECKSUM_OFFSET: usize = 1384;
+/// ADR-12: `lba_ids: [u32; 507]` at 32..2060, then `payload_checksums: [u32; 507]` at 2060..4088.
+const FOOTER_PAYLOAD_CHECKSUM_OFFSET: usize = 2060;
 const FOOTER_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 4;
 const CHECKPOINT_MAGIC: &[u8; 4] = b"VBLC";
 const DESCRIPTOR_CHECKSUM_OFFSET: usize = BLOCK_SIZE - 4;
+/// Entries per mapping page: LBA `PAGE * p` is the first LBA of mapping page `p`.
+const PAGE: u32 = crate::mapping_cache::ENTRIES_PER_PAGE as u32;
+/// Payloads in one maximal data record.
+const RECORD_PAYLOADS: u32 = MAXIMUM_PAYLOAD_BLOCKS as u32;
 /// The smallest segment the tests use: a link slot plus seven writable blocks.
 const TINY_SEGMENT_BLOCKS: u32 = 8;
-/// A segment large enough for the 339-block probing window plus stale-tail fixtures.
-const PROBE_SEGMENT_BLOCKS: u32 = 400;
+/// A segment large enough for the one-record probing window plus stale-tail fixtures.
+const PROBE_SEGMENT_BLOCKS: u32 = 600;
 
 /// Creates a backing of `segments` whole segments and formats it with that segment size.
 fn format_segments(
@@ -58,7 +63,7 @@ fn last_lsn(volume: &Volume) -> u64 {
     volume.log.next_lsn - 1
 }
 
-fn mapping_arrays(volume: &Volume) -> io::Result<(Vec<u32>, Vec<u64>)> {
+fn mapping_arrays(volume: &Volume) -> io::Result<(Vec<u32>, Vec<crate::PayloadChecksum>)> {
     let mut physical = Vec::new();
     let mut checksums = Vec::new();
     let mut backing_io = BackingIo::new(None)?;
@@ -360,9 +365,9 @@ fn write_raw_record_payloads(
         let payload_block = previous_footer_block + 1 + index as u32;
         let payload = [byte; BLOCK_SIZE];
         let lba_offset = FOOTER_LBA_OFFSET + index * size_of::<u32>();
-        let checksum_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + index * size_of::<u64>();
+        let checksum_offset = FOOTER_PAYLOAD_CHECKSUM_OFFSET + index * size_of::<u32>();
         footer[lba_offset..lba_offset + size_of::<u32>()].copy_from_slice(&lba.to_le_bytes());
-        footer[checksum_offset..checksum_offset + size_of::<u64>()].copy_from_slice(
+        footer[checksum_offset..checksum_offset + size_of::<u32>()].copy_from_slice(
             &payload_checksum(volume_id, lba, payload_block, &payload).to_le_bytes(),
         );
         file.write_all_at(&payload, u64::from(payload_block) * BLOCK_SIZE as u64)?;
@@ -460,7 +465,10 @@ fn verify_recovery_stops_before_invalid_footer(
     assert_eq!(user_position(&volume).boundary + 1, clear_start);
     assert_eq!(log_bytes_since_checkpoint(&volume), (2 * BLOCK_SIZE) as u64);
     assert_eq!(mapping_arrays(&volume)?.0, [clear_start - 2, 0, 0, 0]);
-    assert_eq!(mapping_arrays(&volume)?.1[1..], [0, 0, 0]);
+    assert_eq!(
+        mapping_arrays(&volume)?.1[1..],
+        [crate::PayloadChecksum::ZERO; 3]
+    );
 
     let mut actual = [0; BLOCK_SIZE];
     volume.read_block(0, &mut actual)?;
@@ -540,7 +548,7 @@ struct InvalidGapFixture {
     backing_bytes: u64,
 }
 
-/// One valid record, then 339 stale blocks and a complete but unreachable record further
+/// One valid record, then one record of stale blocks and a complete but unreachable record further
 /// inside segment 0. Format 5 zeroes the whole rest of the segment.
 fn prepare_invalid_gap_fixture() -> io::Result<InvalidGapFixture> {
     let backing = TemporaryBacking::new()?;

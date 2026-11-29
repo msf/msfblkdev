@@ -30,7 +30,7 @@ impl Probe {
 
 /// Finds the record that follows `head`'s last record within its open segment, if any.
 ///
-/// A metadata record sits at the next block. A data record's footer can be up to 338 blocks
+/// A metadata record sits at the next block. A data record's footer can be up to 507 blocks
 /// later but never in the reserved link slot. Damaged recognizable metadata fails closed.
 pub(crate) fn probe_next(
     io: &mut BackingIo,

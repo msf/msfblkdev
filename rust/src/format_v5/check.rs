@@ -216,7 +216,7 @@ impl Place {
 struct Mapped {
     physical: u32,
     lba: u32,
-    checksum: u64,
+    checksum: crate::PayloadChecksum,
 }
 
 /// What one root references. Entries that failed to decode are left out and reported.
@@ -886,7 +886,7 @@ impl Checker<'_> {
                 && (entry.lba != lba || entry.checksum != footer)
             {
                 let message = format!(
-                    "mapping entry of LBA {} (checksum {:016x}) points here; the footer names checksum {footer:016x}",
+                    "mapping entry of LBA {} (checksum {:08x}) points here; the footer names checksum {footer:08x}",
                     entry.lba, entry.checksum
                 );
                 self.error(place, message);
@@ -894,7 +894,7 @@ impl Checker<'_> {
             if actual == footer {
                 continue;
             }
-            let message = format!("payload checksum {actual:016x}, footer {footer:016x}");
+            let message = format!("payload checksum {actual:08x}, footer {footer:08x}");
             match (mapped, references.is_some()) {
                 (None, true) => self.found(Severity::Warning, place, format!("dead {message}")),
                 _ => self.error(place, message),

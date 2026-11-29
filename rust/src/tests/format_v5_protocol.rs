@@ -15,7 +15,8 @@ use std::os::unix::fs::FileExt;
 
 const SEGMENT_BLOCKS: u32 = 8;
 const SEGMENTS: u64 = 12;
-const VOLUME_BLOCKS: u32 = 1000;
+// Four mapping pages, the last one partial.
+const VOLUME_BLOCKS: u32 = 1600;
 
 struct Fixture {
     backing: TemporaryBacking,
@@ -132,9 +133,9 @@ fn mapping(
     log: &mut Log,
     fixture: &mut Fixture,
     lba: u32,
-) -> io::Result<(u32, u64)> {
-    let page_id = lba / 336;
-    let entry = (lba % 336) as usize;
+) -> io::Result<(u32, crate::PayloadChecksum)> {
+    let page_id = lba / PAGE;
+    let entry = (lba % PAGE) as usize;
     let page = match cache.acquire(page_id, Access::Recovery).unwrap() {
         Acquisition::Resident(page) => page,
         Acquisition::Vacant(vacant) => {
@@ -172,15 +173,15 @@ fn set_mapping(
     fixture: &mut Fixture,
     lba: u32,
     physical: u32,
-    checksum: u64,
+    checksum: crate::PayloadChecksum,
 ) -> io::Result<()> {
     mapping(cache, log, fixture, lba)?;
-    let page_id = lba / 336;
+    let page_id = lba / PAGE;
     let Acquisition::Resident(mut page) = cache.acquire(page_id, Access::Recovery).unwrap() else {
         panic!("page resident");
     };
-    let old = page.entries().physical_addr[(lba % 336) as usize];
-    page.update((lba % 336) as usize, physical, checksum)
+    let old = page.entries().physical_addr[(lba % PAGE) as usize];
+    page.update((lba % PAGE) as usize, physical, checksum)
         .unwrap();
     if old != 0 {
         log.segments.remove_live(old)?;
@@ -289,7 +290,7 @@ fn publication_moves_snapshots_index_and_table_pages_and_older_root_remains_a_fa
     assert_eq!(log.root_lsn, [Some(1), Some(5)]);
     assert_eq!(log.protected_lsn(), 1);
     assert_eq!(log.index.snapshot_block(0), header.boundary + 1);
-    assert_eq!(log.index.snapshot_block(2), header.boundary + 2);
+    assert_eq!(log.index.snapshot_block(1), header.boundary + 2);
     assert_eq!(log.index.direct_block(0), header.boundary + 3);
     assert_eq!(log.segments.table_block(0), 2);
     assert_eq!(log.segments.metadata_blocks(0), 4);
@@ -405,7 +406,10 @@ fn recovery_merges_both_heads_by_global_lsn_and_follows_durable_links() -> io::R
             "LBA {lba}"
         );
     }
-    assert_eq!(mapping(&mut cache, log, &mut fixture, 0)?, (0, 0));
+    assert_eq!(
+        mapping(&mut cache, log, &mut fixture, 0)?,
+        (0, crate::PayloadChecksum::ZERO)
+    );
     // Nothing was published: the old root still stands and the tail remains dirty.
     assert_eq!(log.checkpoint_lsn(), 1);
     assert_eq!(cache.snapshot().dirty_slots, 1);
@@ -550,9 +554,9 @@ fn bounded_recovery_publishes_one_root_after_replaying_windows() -> io::Result<(
     let a = fixture.append_data(
         &mut log,
         HeadId::User,
-        &[(0, 0x10), (336, 0x11), (672, 0x12)],
+        &[(0, 0x10), (PAGE, 0x11), (2 * PAGE, 0x12)],
     )?;
-    let b = fixture.append_data(&mut log, HeadId::Relocation, &[(1, 0x13), (337, 0x14)])?;
+    let b = fixture.append_data(&mut log, HeadId::Relocation, &[(1, 0x13), (PAGE + 1, 0x14)])?;
     drop(log);
     let mut reopened = fixture.load()?;
     let mut live = reopened.live_blocks;
@@ -573,7 +577,13 @@ fn bounded_recovery_publishes_one_root_after_replaying_windows() -> io::Result<(
     assert_eq!(fresh.live_blocks, 5);
     assert_eq!(fresh.log.checkpoint_lsn(), log.checkpoint_lsn());
     let mut cache = fixture.cache(&fresh.log, 20_000);
-    for (lba, header, index) in [(0, a, 0), (336, a, 1), (672, a, 2), (1, b, 0), (337, b, 1)] {
+    for (lba, header, index) in [
+        (0, a, 0),
+        (PAGE, a, 1),
+        (2 * PAGE, a, 2),
+        (1, b, 0),
+        (PAGE + 1, b, 1),
+    ] {
         let expected = header.start(fresh.log.geometry)? + index;
         assert_eq!(
             mapping(&mut cache, &mut fresh.log, &mut fixture, lba)?.0,

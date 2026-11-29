@@ -45,8 +45,9 @@ const DEFAULT_MAX_REQUEST_BYTES: u32 = 131_072;
 const DEFAULT_INFLIGHT_MEMORY_BYTES: u64 = 4 * 1024 * 1024;
 // The engine caps the write-back buffer at 16 MiB (a release writes and fsyncs the whole buffer).
 const MAX_WRITE_BUFFER_BYTES: u64 = 16 * 1024 * 1024;
-// Bound request buffers to the decoder's 338-payload limit. The paged engine may
-// split one request across mapping-page groups before releasing its data records.
+// Bound request buffers to 338 blocks, format 4's payload limit, which is below format 5's
+// 507-payload records (ADR-12). The paged engine may split one request across mapping-page
+// groups before releasing its data records.
 const MAX_REQUEST_BLOCKS: u32 = 338;
 const MIN_QUEUE_DEPTH: u16 = 1;
 // ublk_cmd.h caps queue depth at 4096 (UBLK_MAX_QUEUE_DEPTH).

@@ -239,7 +239,7 @@ mod tests {
         .unwrap();
         assert_eq!(budget.total_bytes, 16 << 20);
         assert_eq!(budget.write_buffer_bytes, 4 << 20);
-        assert_eq!(cleaner.window_blocks, 339);
+        assert_eq!(cleaner.window_blocks, 508);
         assert_eq!(cleaner.proposal_buffers, 2);
         assert_eq!(budget.cleaner_bytes, cleaner.allocated_bytes(geometry));
         assert!(
@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(CleanerShape::window_blocks(tiny_segments), 8);
         assert_eq!(
             CleanerShape::minimum_bytes(tiny_segments),
-            CleanerShape::scanner_bytes(tiny_segments) + 8 * (4096 + 24 + 4) + 8
+            CleanerShape::scanner_bytes(tiny_segments) + 8 * (4096 + 16 + 4) + 8
         );
     }
 }

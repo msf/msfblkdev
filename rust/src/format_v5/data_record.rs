@@ -1,17 +1,24 @@
-use super::{Geometry, RecordHeader, RecordKind, seal_block};
-use crate::{BLOCK_SIZE, MAXIMUM_PAYLOAD_BLOCKS, invalid_data, read_u32, read_u64};
+use super::{CHECKSUM_OFFSET, Geometry, RecordHeader, RecordKind, require_zero, seal_block};
+use crate::{BLOCK_SIZE, MAXIMUM_PAYLOAD_BLOCKS, PayloadChecksum, invalid_data, read_u32};
 use std::io;
 
-// ADR-08 retains ADR-01's fixed data-footer arrays.
+// ADR-12: the LBA array, then the payload checksum array, then unused bytes up to the checksum.
 const LBA_OFFSET: usize = 32;
-const PAYLOAD_CHECKSUM_OFFSET: usize = 1384;
+const PAYLOAD_CHECKSUM_OFFSET: usize = LBA_OFFSET + MAXIMUM_PAYLOAD_BLOCKS * 4;
+const UNUSED_OFFSET: usize =
+    PAYLOAD_CHECKSUM_OFFSET + MAXIMUM_PAYLOAD_BLOCKS * PayloadChecksum::BYTES;
+const _: () = assert!(
+    UNUSED_OFFSET <= CHECKSUM_OFFSET
+        && CHECKSUM_OFFSET - UNUSED_OFFSET < 4 + PayloadChecksum::BYTES,
+    "the arrays fill the footer"
+);
 
-/// A raw data record: 1 to 338 payload blocks followed by this footer.
+/// A raw data record: 1 to 507 payload blocks followed by this footer.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct DataRecord {
     pub(crate) header: RecordHeader,
     pub(crate) lba_ids: [u32; MAXIMUM_PAYLOAD_BLOCKS],
-    pub(crate) checksums: [u64; MAXIMUM_PAYLOAD_BLOCKS],
+    pub(crate) checksums: [PayloadChecksum; MAXIMUM_PAYLOAD_BLOCKS],
 }
 
 impl DataRecord {
@@ -19,7 +26,7 @@ impl DataRecord {
         Self {
             header,
             lba_ids: [0; MAXIMUM_PAYLOAD_BLOCKS],
-            checksums: [0; MAXIMUM_PAYLOAD_BLOCKS],
+            checksums: [PayloadChecksum::ZERO; MAXIMUM_PAYLOAD_BLOCKS],
         }
     }
 
@@ -45,7 +52,7 @@ impl DataRecord {
         if self.lba_ids[count..].iter().any(|lba| *lba != 0)
             || self.checksums[count..]
                 .iter()
-                .any(|checksum| *checksum != 0)
+                .any(|checksum| *checksum != PayloadChecksum::ZERO)
         {
             return Err(invalid_data("nonzero unused data-footer entry"));
         }
@@ -61,9 +68,10 @@ impl DataRecord {
         self.header.encode(bytes);
         for index in 0..MAXIMUM_PAYLOAD_BLOCKS {
             let lba = LBA_OFFSET + index * 4;
-            let checksum = PAYLOAD_CHECKSUM_OFFSET + index * 8;
+            let checksum = PAYLOAD_CHECKSUM_OFFSET + index * PayloadChecksum::BYTES;
             bytes[lba..lba + 4].copy_from_slice(&self.lba_ids[index].to_le_bytes());
-            bytes[checksum..checksum + 8].copy_from_slice(&self.checksums[index].to_le_bytes());
+            bytes[checksum..checksum + PayloadChecksum::BYTES]
+                .copy_from_slice(&self.checksums[index].to_le_bytes());
         }
         seal_block(bytes);
         Ok(())
@@ -72,14 +80,17 @@ impl DataRecord {
     pub(crate) fn decode(bytes: &[u8], geometry: Geometry, volume_id: u64) -> io::Result<Self> {
         let header = RecordHeader::decode(bytes)?;
         header.validate(geometry, volume_id)?;
-        super::require_zero(
-            &bytes[PAYLOAD_CHECKSUM_OFFSET + MAXIMUM_PAYLOAD_BLOCKS * 8..super::CHECKSUM_OFFSET],
+        require_zero(
+            &bytes[UNUSED_OFFSET..CHECKSUM_OFFSET],
             "data footer padding",
         )?;
         let mut record = Self::empty(header);
         for index in 0..MAXIMUM_PAYLOAD_BLOCKS {
             record.lba_ids[index] = read_u32(bytes, LBA_OFFSET + index * 4);
-            record.checksums[index] = read_u64(bytes, PAYLOAD_CHECKSUM_OFFSET + index * 8);
+            record.checksums[index] = PayloadChecksum::read(
+                bytes,
+                PAYLOAD_CHECKSUM_OFFSET + index * PayloadChecksum::BYTES,
+            );
         }
         record.validate(geometry)?;
         Ok(record)
@@ -110,7 +121,7 @@ mod tests {
         });
         for index in 0..count {
             record.lba_ids[index] = index as u32;
-            record.checksums[index] = 0x0102_0304_0506_0708 + index as u64;
+            record.checksums[index] = PayloadChecksum(0x0506_0708 + index as u32);
         }
         record
     }
@@ -125,8 +136,12 @@ mod tests {
                 record.encode(geometry, &mut bytes).unwrap();
                 assert_eq!(bytes[5], 1);
                 assert_eq!(read_u32(&bytes, 32 + (count - 1) * 4), count as u32 - 1);
-                assert!(bytes[32 + count * 4..1384].iter().all(|byte| *byte == 0));
-                assert!(bytes[1384 + count * 8..4088].iter().all(|byte| *byte == 0));
+                assert!(bytes[32 + count * 4..2060].iter().all(|byte| *byte == 0));
+                assert_eq!(
+                    read_u32(&bytes, 2060 + (count - 1) * 4),
+                    0x0506_0708 + count as u32 - 1
+                );
+                assert!(bytes[2060 + count * 4..4092].iter().all(|byte| *byte == 0));
                 let decoded = DataRecord::decode(&bytes, geometry, 7).unwrap();
                 assert_eq!(decoded, record);
                 let start = if previous == NO_PREVIOUS_BOUNDARY {
@@ -179,10 +194,11 @@ mod tests {
             (36, 0_u32),
             (32, 512),
             (40, 1),
-            (1400, 1),
+            (2060 + 8, 1),
+            (4088, 1),
             (24, 2 + 1024 + 2),
             (28, 2 + 1024),
-            (28, 2 + 1024 + 339),
+            (28, 2 + 1024 + 508),
             (28, 2 + 4 * 1024),
         ] {
             let mut bytes = original;
@@ -191,10 +207,10 @@ mod tests {
             assert!(DataRecord::decode(&bytes, geometry, 7).is_err(), "{offset}");
         }
         assert!(DataRecord::decode(&original, geometry, 8).is_err());
-        for length in [0, 32, 1384, 4095] {
+        for length in [0, 32, 2060, 4095] {
             assert!(DataRecord::decode(&original[..length], geometry, 7).is_err());
         }
-        original[4088] ^= 1;
+        original[4092] ^= 1;
         assert!(DataRecord::decode(&original, geometry, 7).is_err());
     }
 }

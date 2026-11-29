@@ -155,8 +155,8 @@ mod tests {
     use crate::format_v5::NO_PREVIOUS_BOUNDARY;
 
     fn geometry() -> Geometry {
-        // 100 GiB logical: 78,020 mapping pages, 78 direct pages, one indirect page.
-        Geometry::new(26_214_400, 2 + 100 * 2048, 2048).unwrap()
+        // 150 GiB logical: 77,711 mapping pages, 77 direct pages, one indirect page.
+        Geometry::new(39_321_600, 2 + 100 * 2048, 2048).unwrap()
     }
 
     fn fixture(level: MappingIndexLevel, page_id: u32) -> (MappingIndexPage, IndexPageExpectation) {
@@ -193,14 +193,14 @@ mod tests {
                 geometry.direct_pages,
                 geometry.indirect_pages
             ),
-            (78_020, 78, 1)
+            (77_711, 77, 1)
         );
         for level in [MappingIndexLevel::Direct, MappingIndexLevel::Indirect] {
             let (mut page, expected) = fixture(level, 0);
             let last = if level == MappingIndexLevel::Direct {
                 1012
             } else {
-                78 - 64 - 1
+                77 - 64 - 1
             };
             page.child_blocks[last] = 4;
             let mut bytes = [0xff; BLOCK_SIZE];
@@ -220,16 +220,16 @@ mod tests {
                 assert!(page.encode(geometry, &mut bytes).is_err());
             }
         }
-        // The last direct page covers 78,020 - 77 * 1013 = 19 mapping pages.
-        let (mut page, expected) = fixture(MappingIndexLevel::Direct, 77);
-        page.child_blocks[18] = 4;
+        // The last direct page covers 77,711 - 76 * 1013 = 723 mapping pages.
+        let (mut page, expected) = fixture(MappingIndexLevel::Direct, 76);
+        page.child_blocks[722] = 4;
         let mut bytes = [0; BLOCK_SIZE];
         page.encode(geometry, &mut bytes).unwrap();
         assert_eq!(MappingIndexPage::decode(&bytes, &expected).unwrap(), page);
-        page.child_blocks[19] = 4;
+        page.child_blocks[723] = 4;
         assert!(page.encode(geometry, &mut bytes).is_err());
-        page.child_blocks[19] = 0;
-        page.page_id = 78;
+        page.child_blocks[723] = 0;
+        page.page_id = 77;
         assert!(page.encode(geometry, &mut bytes).is_err());
     }
 

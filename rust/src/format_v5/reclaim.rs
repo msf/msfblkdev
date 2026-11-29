@@ -64,7 +64,6 @@ pub(crate) enum Entry {
         slot: u32,
         lba: u32,
         source_block: u32,
-        checksum: u64,
     },
     /// A mapping snapshot at `source_block`; the writer decides whether it is current.
     Snapshot {

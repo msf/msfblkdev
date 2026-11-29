@@ -6,23 +6,24 @@ pub(crate) mod sizing;
 #[cfg(test)]
 mod tests;
 
+use crate::PayloadChecksum;
 use clock::Clock;
 use sizing::{Lookup, Sizing, filled_slice, new_lookup};
 
-// ADR-07 packs 336 physical addresses and payload checksums into each mapping page.
-pub(super) const ENTRIES_PER_PAGE: usize = 336;
+// ADR-12 packs 506 physical addresses and payload checksums into each mapping page.
+pub(super) const ENTRIES_PER_PAGE: usize = 506;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MappingEntries {
     pub(super) physical_addr: [u32; ENTRIES_PER_PAGE],
-    pub(super) payload_checksum: [u64; ENTRIES_PER_PAGE],
+    pub(super) payload_checksum: [PayloadChecksum; ENTRIES_PER_PAGE],
 }
 
 impl MappingEntries {
     pub(super) fn zeroed() -> Self {
         Self {
             physical_addr: [0; ENTRIES_PER_PAGE],
-            payload_checksum: [0; ENTRIES_PER_PAGE],
+            payload_checksum: [PayloadChecksum::ZERO; ENTRIES_PER_PAGE],
         }
     }
 
@@ -33,8 +34,8 @@ impl MappingEntries {
             .zip(&self.payload_checksum)
             .enumerate()
         {
-            if (physical == 0 && checksum != 0)
-                || (index >= valid_entries && (physical != 0 || checksum != 0))
+            if (physical == 0 && checksum != PayloadChecksum::ZERO)
+                || (index >= valid_entries && (physical != 0 || checksum != PayloadChecksum::ZERO))
             {
                 return Err(CacheError::InvalidMapping);
             }
@@ -397,12 +398,12 @@ impl CachedPage<'_> {
         &mut self,
         entry: usize,
         physical: u32,
-        checksum: u64,
+        checksum: PayloadChecksum,
     ) -> Result<(), CacheError> {
         if entry >= self.valid_entries {
             return Err(CacheError::InvalidEntry);
         }
-        if physical == 0 && checksum != 0 {
+        if physical == 0 && checksum != PayloadChecksum::ZERO {
             return Err(CacheError::InvalidMapping);
         }
         *self

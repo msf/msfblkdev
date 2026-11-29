@@ -223,9 +223,10 @@ fn write_block_appends_complete_raw_record_and_publishes_mapping() -> io::Result
     checksum_input[..4].copy_from_slice(&lba.to_le_bytes());
     checksum_input[4..8].copy_from_slice(&payload_block.to_le_bytes());
     checksum_input[8..].copy_from_slice(&payload);
-    let expected_payload_checksum = xxh3_64_with_seed(&checksum_input, volume.log.volume_id);
+    // The low 32 bits of the seeded XXH3-64 (ADR-12).
+    let expected_payload_checksum = xxh3_64_with_seed(&checksum_input, volume.log.volume_id) as u32;
     assert_eq!(
-        read_u64(footer, FOOTER_PAYLOAD_CHECKSUM_OFFSET),
+        read_u32(footer, FOOTER_PAYLOAD_CHECKSUM_OFFSET),
         expected_payload_checksum
     );
     assert!(
@@ -234,7 +235,7 @@ fn write_block_appends_complete_raw_record_and_publishes_mapping() -> io::Result
             .all(|byte| *byte == 0)
     );
     assert!(
-        footer[FOOTER_PAYLOAD_CHECKSUM_OFFSET + 8..FOOTER_CHECKSUM_OFFSET]
+        footer[FOOTER_PAYLOAD_CHECKSUM_OFFSET + 4..FOOTER_CHECKSUM_OFFSET]
             .iter()
             .all(|byte| *byte == 0)
     );
@@ -245,7 +246,13 @@ fn write_block_appends_complete_raw_record_and_publishes_mapping() -> io::Result
     );
 
     assert_eq!(mapping_arrays(&volume)?.0, [0, payload_block]);
-    assert_eq!(mapping_arrays(&volume)?.1, [0, expected_payload_checksum]);
+    assert_eq!(
+        mapping_arrays(&volume)?.1,
+        [
+            crate::PayloadChecksum::ZERO,
+            crate::PayloadChecksum(expected_payload_checksum)
+        ]
+    );
     assert_eq!(last_lsn(&volume), FORMAT_LSN + 1);
     assert_eq!(user_position(&volume).boundary, footer_block);
     assert_eq!(log_bytes_since_checkpoint(&volume), (2 * BLOCK_SIZE) as u64);
@@ -263,7 +270,7 @@ fn failed_write_is_not_published() -> io::Result<()> {
     let error = volume.write_block(0, &[0xa5; BLOCK_SIZE]).unwrap_err();
     assert_eq!(error.raw_os_error(), Some(libc::EBADF));
     assert_eq!(mapping_arrays(&volume)?.0, [0]);
-    assert_eq!(mapping_arrays(&volume)?.1, [0]);
+    assert_eq!(mapping_arrays(&volume)?.1, [crate::PayloadChecksum::ZERO]);
     assert_eq!(last_lsn(&volume), FORMAT_LSN);
     assert_eq!(user_position(&volume), initial);
     assert_eq!(log_bytes_since_checkpoint(&volume), 0);

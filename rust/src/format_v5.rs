@@ -444,10 +444,10 @@ mod tests {
         assert_eq!(metadata.payload_count(geometry).unwrap(), 0);
         let first_metadata = header(RecordKind::MappingPage, 65, 66);
         assert_eq!(first_metadata.payload_count(geometry).unwrap(), 0);
-        let mut full = header(RecordKind::Data, NO_PREVIOUS_BOUNDARY, 66 + 338);
+        let mut full = header(RecordKind::Data, NO_PREVIOUS_BOUNDARY, 66 + 507);
         let big = Geometry::new(4096, 2 + 4 * 1024, 1024).unwrap();
-        full.boundary = 2 + 1024 + 338;
-        assert_eq!(full.payload_count(big).unwrap(), 338);
+        full.boundary = 2 + 1024 + 507;
+        assert_eq!(full.payload_count(big).unwrap(), 507);
         full.boundary += 1;
         assert!(full.payload_count(big).is_err());
     }

@@ -109,9 +109,10 @@ impl Volume {
                         if old == 0 {
                             continue;
                         }
-                        page.update(entry, 0, 0).map_err(|error| {
-                            io::Error::other(format!("mapping update: {error:?}"))
-                        })?;
+                        page.update(entry, 0, crate::PayloadChecksum::ZERO)
+                            .map_err(|error| {
+                                io::Error::other(format!("mapping update: {error:?}"))
+                            })?;
                         unmapped[applied] = old;
                         applied += 1;
                     }
