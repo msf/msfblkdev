@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise format-4 close through a real FUSE/blkdebug export. Guest only."""
+"""Exercise format-5 close through a real FUSE/blkdebug export. Guest only."""
 
 import argparse
 import errno

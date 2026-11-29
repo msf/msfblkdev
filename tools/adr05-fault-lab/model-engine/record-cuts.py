@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Model four survival subsets of a single format-4 append, then reopen independent copies."""
+"""Model four survival subsets of a single format-5 append, then reopen independent copies."""
 
 import argparse
 import hashlib
@@ -26,12 +26,12 @@ def append_offset(before, after):
     if len(changed) != 2 or changed[0] < 2 * BLOCK or changed[0] + BLOCK != changed[1]:
         raise ValueError(f"expected only two adjacent non-root blocks, got {changed}")
     payload, footer = changed
-    if after[payload:footer] != b"\x33" * BLOCK or after[footer:footer + 8] != b"VBLF\x04\x01\0\0":
-        raise ValueError("not the expected overwrite and format-4 data footer")
+    if after[payload:footer] != b"\x33" * BLOCK or after[footer:footer + 8] != b"VBLF\x05\x01\0\0":
+        raise ValueError("not the expected overwrite and format-5 data footer")
     vid, lsn, prev, self_block, lba = struct.unpack_from("<QQIII", after, footer + 8)
     old_footer = payload - BLOCK
     if (prev * BLOCK != old_footer or self_block * BLOCK != footer or lba != 1 or
-            before[old_footer:old_footer + 6] != b"VBLF\x04\x01" or
+            before[old_footer:old_footer + 6] != b"VBLF\x05\x01" or
             struct.unpack_from("<QQ", before, old_footer + 8) != (vid, lsn - 1)):
         raise ValueError("not a one-payload record linked to the prior durable footer")
     return payload
