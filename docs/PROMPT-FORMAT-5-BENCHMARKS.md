@@ -7,9 +7,9 @@ Status: ready, 2026-11-29. Authored by LLM.
 Measure the format-5 engine against v2.8 with the aged-workload matrix on the RAM disk, and report
 whether each expected effect of [ADR-12](../ADR-12-FORMAT-5-32-BIT-CHECKSUMS-AND-16-TIB.md) holds.
 
-Work in a new worktree: `~/play/_worktrees/msfblkdev-format-5-bench`, detached at branch
-`format-5` (commit `9af63eb` or later). Do not push. Do not change `main`, `format-5` or other
-worktrees. Commit only the report and its evidence, on a new branch `bench/format-5`.
+Work in a new worktree: `~/play/_worktrees/msfblkdev-format-5-bench`, detached at tag `v3.0`. Do
+not push. Do not change `main` or other worktrees. Commit only the report and its evidence, on a
+new branch `bench/format-5`.
 
 Read first: `AGENTS.md`, `README.md`, ADR-12, [BENCHMARKING](BENCHMARKING.md), and the v2.4
 against v2.8 report in [docs/results/2026-11-28-v2.4-backings/](results/2026-11-28-v2.4-backings/README.md).
@@ -21,12 +21,12 @@ pinning and run method as that report, so that the v2.8 numbers there stay compa
 | Name | Build | Notes |
 |---|---|---|
 | vA: v2.8 | `msfblkd` and `msfblkctl` from tag `v2.8` | Format 4. Its engine code equals `main` at `4110077`. |
-| vB: format 5 | `msfblkd` and `msfblkctl` from `format-5` | Format 5. Reads format 5 only. |
+| vB: v3.0 | `msfblkd` and `msfblkctl` from tag `v3.0` | Format 5. Reads format 5 only. |
 
 Each version formats its own backing and needs its own `msfblkctl`: neither reads the other's
 format. Record the commit and the sha256 of each binary in the evidence.
 
-`format-5` also fixes a bug that v2.8 has: a checkpoint could free a segment without rewriting its
+v3.0 also fixes a bug that v2.8 has: a checkpoint could free a segment without rewriting its
 segment table page (commit `7d3f360`). On v2.8, `msfblkctl check` after a clean stop can report
 `record chain breaks: no record follows` at the first block of a pending-free segment. Treat that
 finding as the known v2.8 bug, not as a harness failure, and count how often it occurs.
@@ -36,6 +36,23 @@ finding as the known v2.8 bug, not as a harness failure, and count how often it 
 Run on `raw-lv`: `fio-uniform-90`, `fio-uniform-95`, `fio-uniform`, `sqlite-a`, `sqlite-a-zipf`,
 `sqlite-b`, `rocksdb-a`, `rocksdb-a-zipf`, `rocksdb-b`. If time allows, add `xfs-lv` and `ext4-lv`
 for `sqlite-a`, `rocksdb-a` and `fio-uniform`.
+
+## What the engine benchmark already showed
+
+`tools/write-path/compare.sh` and `write_path_bench` on tmpfs, 2026-11-29, v2.8 engine (`4110077`)
+against v3.0. These runs use no ublk device, no filesystem and no fio:
+
+| Workload | v2.8 | v3.0 |
+|---|---|---|
+| 262,144 random writes, write-through, 4 GiB on 6 GiB, 10 runs | 4.38 ± 0.41 s | 4.39 ± 0.49 s |
+| 1,048,576 random writes, 4 MiB buffer, 4 GiB on 6 GiB, 10 runs | 3.44 ± 0.12 s | 3.25 ± 0.24 s |
+| 2,097,152 random writes, 4 MiB buffer, 1 GiB on 1300 MiB (near full), 2 runs | 41.2, 40.9 s | 41.7, 41.9 s |
+| Same near-full run: metadata blocks / relocated payloads | 1,150,546 / 11,624,386 | 786,344 / 11,793,865 |
+
+The 4 GiB rows ran at `76cd7c0`, before the cleaner-buffer change; the near-full rows at `85aad10`.
+With interval-driven checkpoints (the 4 GiB runs), metadata per user block stayed the same, as
+ADR-12 expects. In the near-full run, metadata fell by 32%. v3.0 needs at least three cleaner
+window buffers to match v2.8's time there (ADR-12, "Cleaner window").
 
 ## Expected effects (hypotheses from ADR-12; measure each)
 

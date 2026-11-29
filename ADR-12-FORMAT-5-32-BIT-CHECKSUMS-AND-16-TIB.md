@@ -2,7 +2,7 @@
 
 Date: 2026-11-29.
 Author: Miguel Filipe. Authored by LLM from decisions agreed with the author on 2026-11-29; not yet reviewed.
-Status: accepted; implementation in progress on branch `format-5`.
+Status: implemented in v3.0 (2026-11-29). The aged-workload matrix against v2.8 is open.
 Updates: [ADR-01](ADR-01-LOG-STRUCTURED-BLOCK-DEVICE.md) (volume limit),
 [ADR-07](ADR-07-PAGED-MAPPING-AND-CACHE.md) (mapping page layout),
 [ADR-08](ADR-08-SEGMENTED-LOG-AND-SPACE-RECLAMATION.md) (encoding reference),
