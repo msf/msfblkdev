@@ -50,7 +50,8 @@ class Measure:
 
 MEASURES = [
     Measure("tps", "Throughput", "units/s", "higher"),
-    Measure("tps_wall", "Throughput over the client's whole run time (with start and close)", "units/s", "higher"),
+    Measure("tps_wall", "Throughput over each window's wall time (client start, close, latency parsing)", "units/s",
+            "higher"),
     Measure("write_p50", "Write latency p50", "µs", "lower"),
     Measure("write_p99", "Write latency p99", "µs", "lower"),
     Measure("write_p999", "Write latency p99.9", "µs", "lower"),

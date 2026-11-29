@@ -102,8 +102,8 @@ class Phase:
     daemon_cpu_seconds: float | None
     client_cpu_seconds: float
     observation: dict[str, object] | None = None
-    # The client process's whole time, start to exit: `seconds` spans only its operations. The rest
-    # (process start, database open and close) is time the daemon spends without client load.
+    # The window's whole time: client start, operations, close, and the harness parsing the client's
+    # latency output. `seconds` spans only the operations; the rest leaves the daemon without load.
     wall_seconds: float | None = None
 
 
