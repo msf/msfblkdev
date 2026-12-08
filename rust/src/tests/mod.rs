@@ -629,6 +629,7 @@ mod format_geometry;
 mod format_v5_protocol;
 mod fsync01;
 mod grouped_release;
+mod hegel_pbt;
 mod inspection;
 mod io_uring;
 mod mapping_prefetch;
