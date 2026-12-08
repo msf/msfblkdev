@@ -330,6 +330,9 @@ impl ServeConfig {
             },
             growth_capacity_bytes: self.growth_capacity_bytes,
             backing_discard: self.backing_discard,
+            // The daemon runs the threaded cleaner; `serve --deterministic` arrives with
+            // TODO-1 step 3.
+            cleaner: msfblk::CleanerMode::Thread,
             checkpoint_after_bytes: self
                 .checkpoint_after_bytes
                 .unwrap_or(msfblk::VolumeOpenOptions::default().checkpoint_after_bytes),

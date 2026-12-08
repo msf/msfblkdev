@@ -10,7 +10,7 @@ use crate::format_v5::{
     reclaim::{
         Entry, MetadataKind, ProposalBuffer, ReclaimStats,
         active::ActiveProgress,
-        cleaner::{CleanerHandle, Command, DISCARD_SLOTS, Event},
+        cleaner::{CleanerPort, Command, DISCARD_SLOTS, Event, InlineCleaner, ThreadedCleaner},
         debt::{CleaningDebt, Ramp},
         scanner::ScanCursor,
         scheduler::ActiveWatermarks,
@@ -92,7 +92,9 @@ pub enum BackingDiscard {
 }
 
 pub(crate) struct Reclaim {
-    cleaner: CleanerHandle,
+    /// The cleaner behind one dynamic object: the dynamic call happens once per window and
+    /// `Volume` stays non-generic (TODO-1 step 1).
+    cleaner: Box<dyn CleanerPort + Send>,
     pool: Vec<ProposalBuffer>,
     queue: VecDeque<ProposalBuffer>,
     scan: ScanState,
@@ -118,6 +120,7 @@ impl Reclaim {
         backing_kind: crate::BackingKind,
         geometry: Geometry,
         volume_id: u64,
+        cleaner_mode: crate::CleanerMode,
         shape: CleanerShape,
         discard: BackingDiscard,
     ) -> io::Result<Self> {
@@ -131,8 +134,22 @@ impl Reclaim {
         queue
             .try_reserve_exact(shape.proposal_buffers as usize)
             .map_err(|_| io::Error::other("proposal queue allocation failed"))?;
+        let cleaner: Box<dyn CleanerPort + Send> = match cleaner_mode {
+            crate::CleanerMode::Thread => Box::new(ThreadedCleaner::spawn(
+                backing,
+                backing_kind,
+                geometry,
+                volume_id,
+            )?),
+            crate::CleanerMode::Inline => Box::new(InlineCleaner::new(
+                backing,
+                backing_kind,
+                geometry,
+                volume_id,
+            )?),
+        };
         Ok(Self {
-            cleaner: CleanerHandle::spawn(backing, backing_kind, geometry, volume_id)?,
+            cleaner,
             pool,
             queue,
             scan: ScanState::None,
@@ -396,9 +413,13 @@ impl Volume {
     }
 
     /// A descriptor that becomes readable when the cleaner has reported; a request loop polls
-    /// it and then calls `maintain`.
+    /// it and then calls `maintain`. The threaded mode always has one; the inline mode does its
+    /// work inside `send` and has nothing to poll, and the daemon selects the threaded mode.
     pub fn cleaner_wakeup_fd(&self) -> RawFd {
-        self.reclaim.cleaner.wakeup_fd()
+        self.reclaim
+            .cleaner
+            .wakeup_fd()
+            .expect("the inline cleaner has no wakeup descriptor")
     }
 
     /// Applies every event the cleaner has reported and clears its wake-up, without running

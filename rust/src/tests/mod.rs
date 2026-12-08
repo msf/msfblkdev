@@ -624,6 +624,7 @@ mod accounting_integration;
 mod checkpoint_batches;
 mod checkpoint_replay;
 mod cleaner_thread;
+mod determinism;
 mod format_geometry;
 mod format_v5_protocol;
 mod fsync01;

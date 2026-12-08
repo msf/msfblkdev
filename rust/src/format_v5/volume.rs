@@ -149,6 +149,7 @@ pub(crate) fn open_with_io(
         backing_kind,
         geometry,
         log.volume_id,
+        options.cleaner,
         cleaner_shape,
         options.backing_discard,
     )?;
