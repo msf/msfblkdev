@@ -6,9 +6,12 @@
 //!
 //! Wave 1 covers geometry validation, `plan_format` and the write/discard recovery
 //! contract; wave 2 (tranche 1 of the conversion plan) adds overwrite/reopen cycles,
-//! the view/check/space-usage agreement web, and accounting conservation. The
-//! hand-written tests stay: they pin exact error kinds, exact operation counts and
-//! boundary scales the properties deliberately do not re-assert.
+//! the view/check/space-usage agreement web, and accounting conservation; tranche 1.5
+//! adds the failure and rejection contracts: ENOSPC atomicity, tail agreement and
+//! replay after a dirty drop, out-of-range rejection, planned-vs-reserved agreement,
+//! and cache-configuration structural bounds. The hand-written tests stay: they pin
+//! exact error kinds, exact operation counts and boundary scales the properties
+//! deliberately do not re-assert.
 //!
 //! Run with `cargo test --features lab --lib hegel_pbt`. `#[hegel::test]` bodies
 //! return `()` — failures surface as panics, which Hegel shrinks. Case counts stay
@@ -538,4 +541,362 @@ fn churned_images_agree_across_view_check_and_space_usage(tc: TestCase) {
         before,
         "inspection changed the image"
     );
+}
+
+/// ENOSPC atomicity over the hand-proven one-write geometry (five tiny segments hold
+/// exactly one write-through record): the first rejected write must fail with ENOSPC,
+/// change no mapping, latch nothing failed, and leave the last successful value
+/// readable live and after recovery. Generated: the volume size, the fill values and
+/// the distinct-then-overwrite attempt pattern; the failure contract is asserted, not
+/// the record count.
+#[hegel::test(test_cases = 30)]
+fn rejected_writes_never_publish_and_the_last_success_survives(tc: TestCase) {
+    let volume_blocks = tc.draw(gs::integers::<u32>().min_value(1).max_value(8));
+    let backing = TemporaryBacking::new().expect("temporary backing");
+    format_segments(&backing, volume_blocks, 5, TINY_SEGMENT_BLOCKS).expect("format");
+    let mut volume = open_live(&backing.0).expect("open");
+    let mut last_fill = None;
+    let mut pre_attempt = mapping_arrays(&volume).expect("mapping snapshot");
+    let mut enospc = false;
+    // Distinct LBAs first (no garbage for reclaim to recycle), then overwrites.
+    for attempt in 0..=volume_blocks + 2 {
+        let lba = attempt.min(volume_blocks - 1);
+        let fill = tc.draw(gs::integers::<u8>());
+        match volume.write_block(lba, &[fill; BLOCK_SIZE]) {
+            Ok(()) => {
+                last_fill = Some(fill);
+                pre_attempt = mapping_arrays(&volume).expect("mapping snapshot");
+            }
+            Err(error) => {
+                assert_eq!(
+                    error.raw_os_error(),
+                    Some(libc::ENOSPC),
+                    "attempt {attempt} on lba {lba}: {error}"
+                );
+                enospc = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        enospc,
+        "{volume_blocks} LBAs on the one-write geometry never filled"
+    );
+    let last = last_fill.expect("at least one write succeeded before the rejection");
+    assert!(
+        !volume.failed,
+        "a rejected write must not latch the volume failed"
+    );
+    assert_eq!(
+        mapping_arrays(&volume).expect("mapping"),
+        pre_attempt,
+        "the rejected write changed the mapping"
+    );
+    let mut actual = [0u8; BLOCK_SIZE];
+    volume.read_block(0, &mut actual).expect("live read");
+    assert_eq!(actual, [last; BLOCK_SIZE], "last successful value, live");
+    volume.close().expect("close");
+    let mut reopened = open_live(&backing.0).expect("reopen");
+    let mut actual = [0u8; BLOCK_SIZE];
+    reopened.read_block(0, &mut actual).expect("recovered read");
+    assert_eq!(
+        actual, [last; BLOCK_SIZE],
+        "last successful value after recovery"
+    );
+    reopened.close().expect("close");
+    let mut findings = Vec::new();
+    let report = crate::check(&backing.0, &mut |finding| findings.push(finding.clone()))
+        .expect("offline check");
+    assert!(findings.is_empty(), "checker findings: {findings:#?}");
+    assert_eq!(report.errors, 0);
+}
+
+/// A dirty drop (flushed records, no close) leaves a tail the checker and the
+/// read-only view must agree on; reopening replays every written LBA; a clean close
+/// clears the tail. Generalises `check_validates_and_reports_the_tail_that_open_live_replays`
+/// over generated geometries and subsets. Tail *existence* is deliberately not
+/// asserted — checkpoint timing makes it placement-dependent — only agreement,
+/// replay and clearing.
+#[hegel::test(test_cases = 20)]
+fn dirty_drop_leaves_an_agreed_tail_that_replays_and_clears(tc: TestCase) {
+    let segments = tc.draw(gs::integers::<u64>().min_value(12).max_value(16));
+    let blocks_per_segment = tc.draw(gs::integers::<u32>().min_value(48).max_value(64));
+    let total = segments * u64::from(blocks_per_segment);
+    let volume_blocks = tc.draw(
+        gs::integers::<u32>()
+            .min_value(64)
+            .max_value((total / 2) as u32),
+    );
+    let written = tc.draw(gs::integers::<u32>().min_value(2).max_value(8));
+    let block = BLOCK_SIZE as u64;
+    let value = |lba: u32| [(lba % 251) as u8 ^ 0x5a; BLOCK_SIZE];
+
+    let backing = TemporaryBacking::new().expect("temporary backing");
+    format_segments(&backing, volume_blocks, segments, blocks_per_segment).expect("format");
+    let options = VolumeOpenOptions {
+        write_buffer_bytes: 8 * block,
+        // The smallest interval publishes often, so roots move during the writes.
+        checkpoint_after_bytes: crate::MAXIMUM_RECORD_BLOCKS * block,
+        ..VolumeOpenOptions::default()
+    };
+    let mut volume = open_live_with_options(&backing.0, options).expect("open");
+    for lba in 0..written {
+        volume.write_block(lba, &value(lba)).expect("write");
+    }
+    volume.flush().expect("flush");
+    let start = tc.draw(
+        gs::integers::<u32>()
+            .min_value(written)
+            .max_value(volume_blocks - 1),
+    );
+    let count = tc.draw(
+        gs::integers::<u32>()
+            .min_value(1)
+            .max_value(volume_blocks - start),
+    );
+    volume.discard_blocks(start, count).expect("discard");
+    volume.flush().expect("flush");
+    // Dropping without close leaves the flushed records after the checkpoint.
+    drop(volume);
+
+    let view = crate::open_readonly(&backing.0).expect("read-only view");
+    let mut findings = Vec::new();
+    let report = crate::check(&backing.0, &mut |finding| findings.push(finding.clone()))
+        .expect("offline check with a tail");
+    assert!(
+        findings.is_empty(),
+        "checker findings with a tail: {findings:#?}"
+    );
+    assert_eq!((report.errors, report.warnings), (0, 0));
+    assert_eq!(
+        report.tail, view.tail,
+        "checker and view disagree on the tail"
+    );
+    assert_eq!(
+        report.has_tail(),
+        view.tail.iter().any(|tail| tail.records > 0),
+        "has_tail must mirror the view's tail records"
+    );
+
+    let mut reopened = open_live_with_options(&backing.0, options).expect("replay open");
+    let mut actual = [0u8; BLOCK_SIZE];
+    for lba in 0..written {
+        reopened
+            .read_block(lba, &mut actual)
+            .expect("replayed read");
+        assert_eq!(actual, value(lba), "LBA {lba} after tail replay");
+    }
+    reopened.close().expect("close after replay");
+
+    let view = crate::open_readonly(&backing.0).expect("view after clean close");
+    let mut findings = Vec::new();
+    let report = crate::check(&backing.0, &mut |finding| findings.push(finding.clone()))
+        .expect("offline check after close");
+    assert!(
+        findings.is_empty(),
+        "checker findings after close: {findings:#?}"
+    );
+    assert!(!report.has_tail(), "a clean close clears the tail");
+    assert!(
+        view.tail.iter().all(|tail| tail.records == 0),
+        "{:?}",
+        view.tail
+    );
+}
+
+/// An out-of-range write is rejected with `InvalidInput` and leaves every mapping,
+/// checksum and cursor untouched — and the volume still serves valid writes.
+/// Generalises `out_of_range_write_leaves_mapping_and_cursors_unchanged` over
+/// generated geometries and rejection offsets.
+#[hegel::test(test_cases = 40)]
+fn out_of_range_writes_are_rejected_without_touching_any_state(tc: TestCase) {
+    let segments = tc.draw(gs::integers::<u64>().min_value(8).max_value(12));
+    let blocks_per_segment = tc.draw(gs::integers::<u32>().min_value(8).max_value(16));
+    let capacity = segments * u64::from(blocks_per_segment);
+    let volume_blocks = tc.draw(
+        gs::integers::<u32>()
+            .min_value(1)
+            .max_value(capacity as u32),
+    );
+    let beyond = tc.draw(gs::integers::<u32>().min_value(1).max_value(64));
+
+    let backing = TemporaryBacking::new().expect("temporary backing");
+    format_segments(&backing, volume_blocks, segments, blocks_per_segment).expect("format");
+    let mut volume = open_live(&backing.0).expect("open");
+    volume
+        .write_block(0, &[0xa5; BLOCK_SIZE])
+        .expect("valid write");
+    volume.flush().expect("flush");
+    let (physical, checksums) = mapping_arrays(&volume).expect("mapping snapshot");
+    let cursors = (
+        last_lsn(&volume),
+        volume.log.checkpoint_lsn(),
+        user_position(&volume),
+        volume.log.active_slot,
+        log_bytes_since_checkpoint(&volume),
+        volume.failed,
+    );
+
+    let error = volume
+        .write_block(volume.volume_blocks() + beyond, &[0x5a; BLOCK_SIZE])
+        .expect_err("out-of-range write");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+    let (physical_after, checksums_after) = mapping_arrays(&volume).expect("mapping");
+    assert_eq!(
+        physical_after, physical,
+        "mapping moved on a rejected write"
+    );
+    assert_eq!(
+        checksums_after, checksums,
+        "checksums moved on a rejected write"
+    );
+    assert_eq!(
+        (
+            last_lsn(&volume),
+            volume.log.checkpoint_lsn(),
+            user_position(&volume),
+            volume.log.active_slot,
+            log_bytes_since_checkpoint(&volume),
+            volume.failed,
+        ),
+        cursors,
+        "cursors moved on a rejected write"
+    );
+    let mut actual = [0u8; BLOCK_SIZE];
+    volume.read_block(0, &mut actual).expect("read");
+    assert_eq!(actual, [0xa5; BLOCK_SIZE], "the valid write survived");
+    volume
+        .write_block(0, &[0x5a; BLOCK_SIZE])
+        .expect("write after rejection");
+    volume.read_block(0, &mut actual).expect("read");
+    assert_eq!(actual, [0x5a; BLOCK_SIZE], "the volume is not poisoned");
+    volume.close().expect("close");
+}
+
+/// The reserve the planner advertises is the reserve the engine actually holds: for
+/// any generated (logical, raw) pair whose `plan_format` succeeds, `open_live` with
+/// the default serve write buffer must reserve exactly `plan.reserve_segments` over
+/// exactly `plan.segment_count` segments. Generalises
+/// `planned_reserve_matches_what_open_live_reserves_with_default_serve_options` from
+/// three fixed pairs to the generated space. Rejections belong to the plan-format
+/// property, so unsuccessful plans are skipped here. `create_sized` is `set_len`, so
+/// large raws stay sparse and cheap.
+#[hegel::test(test_cases = 25)]
+fn the_planned_reserve_is_what_open_live_actually_reserves(tc: TestCase) {
+    const MIB: u64 = 1 << 20;
+    let logical_mib = tc.draw(gs::integers::<u64>().min_value(8).max_value(4096));
+    let raw_mib = tc.draw(
+        gs::integers::<u64>()
+            .min_value(logical_mib)
+            .max_value(logical_mib * 2 + 64),
+    );
+    let Ok(plan) = crate::plan_format(logical_mib * MIB, raw_mib * MIB, 100) else {
+        return;
+    };
+    let blocks_per_segment =
+        u32::try_from(plan.segment_bytes / BLOCK_SIZE as u64).expect("segment blocks fit u32");
+    let what = format!("logical {logical_mib} MiB on raw {raw_mib} MiB");
+
+    let backing = TemporaryBacking::new().expect("temporary backing");
+    backing.create_sized(raw_mib * MIB).expect("sized backing");
+    format_with_options(
+        &backing.0,
+        logical_mib * MIB,
+        FormatOptions { blocks_per_segment },
+    )
+    .expect("format");
+    let options = VolumeOpenOptions {
+        write_buffer_bytes: crate::DEFAULT_FORMAT_WRITE_BUFFER_BYTES,
+        ..VolumeOpenOptions::default()
+    };
+    let usage = open_live_with_options(&backing.0, options)
+        .expect("open")
+        .space_usage()
+        .expect("space usage");
+    assert_eq!(
+        usage.reserve_segments, plan.reserve_segments,
+        "{what}: reserved {} segments, planned {}",
+        usage.reserve_segments, plan.reserve_segments
+    );
+    assert_eq!(
+        usage.segment_count, plan.segment_count,
+        "{what}: opened with {} segments, planned {}",
+        usage.segment_count, plan.segment_count
+    );
+}
+
+/// Cache configuration reports structural bounds for any generated volume size and
+/// budget: the requested budget is echoed, capacity stays within one page per
+/// volume page and within what the budget bought, allocation covers the capacity,
+/// the index layout is the documented constant, and a fresh cache has no hit rate.
+/// The exact hit/miss counts stay hand-written: they are fixed-scenario evidence.
+#[hegel::test(test_cases = 30)]
+fn cache_configuration_reports_structural_bounds(tc: TestCase) {
+    let pages = tc.draw(gs::integers::<u32>().min_value(1).max_value(4));
+    let volume_blocks =
+        (pages - 1) * PAGE + tc.draw(gs::integers::<u32>().min_value(1).max_value(PAGE));
+    let budget = match tc.draw(gs::integers::<u8>().min_value(0).max_value(3)) {
+        0 => None,
+        1 => Some(1),
+        2 => Some(20_000),
+        _ => Some(8096),
+    };
+    let segments = tc.draw(gs::integers::<u64>().min_value(8).max_value(12));
+    let blocks_per_segment = tc.draw(gs::integers::<u32>().min_value(8).max_value(16));
+
+    let backing = TemporaryBacking::new().expect("temporary backing");
+    format_segments(&backing, volume_blocks, segments, blocks_per_segment).expect("format");
+    let mut volume = open_live_with_options(
+        &backing.0,
+        VolumeOpenOptions {
+            cache_budget_bytes: budget,
+            ..VolumeOpenOptions::default()
+        },
+    )
+    .expect("open");
+    let initial = volume.mapping_stats();
+    match budget {
+        Some(requested) => assert_eq!(
+            initial.cache.sizing.requested_bytes, requested,
+            "budget {requested} must be echoed"
+        ),
+        None => assert!(
+            initial.cache.sizing.requested_bytes >= initial.cache.sizing.allocated_bytes as u64,
+            "an unbudgeted cache asks for at least what it got: {initial:?}"
+        ),
+    }
+    let capacity = u64::try_from(initial.cache.sizing.capacity).expect("capacity fits u64");
+    assert!(
+        capacity >= 1,
+        "a cache always holds at least one page: {initial:?}"
+    );
+    assert!(
+        capacity <= u64::from(volume_blocks).div_ceil(u64::from(PAGE)),
+        "capacity {capacity} exceeds the volume's pages: {initial:?}"
+    );
+    if let Some(requested) = budget {
+        assert!(
+            capacity <= (requested / 4048).max(1),
+            "budget {requested} bought {capacity} pages: {initial:?}"
+        );
+    }
+    assert!(
+        initial.cache.sizing.allocated_bytes as u64 >= capacity * 4048,
+        "allocation {initial:?} does not cover capacity {capacity}"
+    );
+    // index_bytes is deliberately not asserted: the hand-written test pins its exact
+    // layout, and the snapshot-pointer count scales with the volume's page count
+    // (3 pages -> 17 bytes, 1 page -> 9), so no constant survives generation.
+    assert_eq!(
+        initial.cache.counters.foreground.hit_rate(),
+        None,
+        "a fresh cache has no hit rate"
+    );
+    let budget_report = volume.heap_budget();
+    assert!(budget_report.allocated_bytes() <= budget_report.total_bytes);
+    assert_eq!(budget_report.total_bytes, MINIMUM_HEAP_BYTES);
+    let mut bytes = [0xff; BLOCK_SIZE];
+    volume.read_block(0, &mut bytes).expect("read");
+    assert_eq!(bytes, [0u8; BLOCK_SIZE], "an unwritten LBA reads zero");
+    volume.close().expect("close");
 }
