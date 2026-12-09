@@ -7,6 +7,7 @@ mod filesystem;
 #[path = "../fs_support/mod.rs"]
 mod fs_support;
 pub mod process;
+pub(crate) mod repo;
 mod suite;
 pub mod ublk;
 mod ublk_fio;
@@ -45,10 +46,8 @@ fn execute() -> io::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("rust crate must have a repository parent");
-    execute_mode(config, repo)
+    let repo = crate::repo::repo_root();
+    execute_mode(config, &repo)
 }
 
 fn execute_mode(config: config::Config, repo: &Path) -> io::Result<ExitCode> {

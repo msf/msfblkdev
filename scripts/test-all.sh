@@ -30,7 +30,7 @@ fi
 mkdir -p "${RUN_DIR}"
 cd "${ROOT}" || exit 2
 
-declare -a ROWS=() SKIPS=() FAILS=()
+declare -a ROWS=() SKIPS=() FAILS=() NA=()
 passed=0 failed=0 skipped=0
 
 seconds_text() { printf '%dm%02ds' $(($1 / 60)) $(($1 % 60)); }
@@ -59,6 +59,17 @@ skip_step() {
   ROWS+=("| ${name} | SKIP | - | - | \`${rerun}\` | - |")
   SKIPS+=("- **${name}**: ${reason}")
   skipped=$((skipped + 1))
+}
+
+# Records a step that does not apply to this environment — e.g. lint on a cargo-less
+# run-only guest, where the host runs it instead. Unlike a SKIP it signals no coverage
+# gap, so it is shown (table + Not-applicable section) but does not make the verdict
+# INCOMPLETE. A real gap (missing privilege, stale helper, …) still uses skip_step.
+na_step() {
+  local name="$1" rerun="$2" reason="$3"
+  printf '%-18s N/A   %s\n' "${name}" "${reason}"
+  ROWS+=("| ${name} | N/A | - | - | \`${rerun}\` | - |")
+  NA+=("- **${name}**: ${reason}")
 }
 
 # run_step NAME TIMEOUT COUNT_KIND RERUN -- COMMAND...
@@ -94,7 +105,18 @@ run_step() {
 # Runs a make preflight target; prints nothing on success, else its last lines.
 preflight() {
   local target="$1" log="${RUN_DIR}/${1}.log"
-  if timeout --kill-after=10s 600s make --no-print-directory "${target}" < /dev/null > "${log}" 2>&1; then
+  local -a cmd
+  if [[ "${PREBUILT}" == 1 ]]; then
+    case "${target}" in
+      check-ext4)   cmd=("${LAB}" ext4-preflight) ;;
+      check-xfs)    cmd=("${LAB}" xfs-preflight) ;;
+      check-sqlite) cmd=(bash -c 'python3 tools/sqlite/check-build.py && tools/build/sqlite-3.51.3/build/sqlite3 --version') ;;
+      *)            cmd=(make --no-print-directory "${target}") ;;
+    esac
+  else
+    cmd=(make --no-print-directory "${target}")
+  fi
+  if timeout --kill-after=10s 600s "${cmd[@]}" < /dev/null > "${log}" 2>&1; then
     return 0
   fi
   printf '`make %s` failed: %s (see %s.log)' "${target}" \
@@ -111,23 +133,86 @@ ublk_reason() {
 
 echo "Writing results to evidence/${RUN_ID}/"
 
+# --- Prebuilt (clean-room) mode --------------------------------------------
+# When scripts/vm.sh has synced the host-built bundle into target/vm-bundle, run
+# every Rust step from those staged binaries instead of cargo. The guest keeps
+# the toolchain but never invokes it; the host stays the only build environment.
+# With no bundle (a normal host checkout) PREBUILT stays 0 and the cargo path
+# below is used unchanged.
+BUNDLE="${ROOT}/target/vm-bundle"
+PREBUILT=0
+if [[ -x "${BUNDLE}/bin/debug/block-storage-lab" && -d "${BUNDLE}/testbins" ]]; then
+  PREBUILT=1
+  export BLOCK_STORAGE_TESTBINS_DIR="${BUNDLE}/testbins"
+  export BLOCK_STORAGE_REPO="${ROOT}"
+  LAB="${BUNDLE}/bin/debug/block-storage-lab"
+  echo "Prebuilt mode: running staged tests from ${BUNDLE} (no cargo in this run)"
+fi
+
 # 1. Unprivileged: no device, no mount, no sudo.
-run_step lint 30m none 'make lint' -- make --no-print-directory lint
-# make test keeps a 55-second suite deadline for the edit loop; slower hosts and VMs need more.
-run_step unit 10m lab 'TEST_SUITE_SECONDS=300 make test' -- env TEST_SUITE_SECONDS=300 make --no-print-directory test
-run_step blockcheck 10m totals 'make test-blockcheck-checker' -- make --no-print-directory test-blockcheck-checker
+if [[ "${PREBUILT}" == 1 ]]; then
+  na_step lint 'make lint (host)' 'lint is a host cargo step (fmt/clippy); `make vm-test` runs it on the host, the guest runs prebuilt tests only'
+else
+  run_step lint 30m none 'make lint' -- make --no-print-directory lint
+fi
+# make test keeps 15-second per-test and 55-second suite deadlines for the edit loop; slower
+# hosts and VMs need a longer suite deadline. The sigkill checkpoint test honours the smoke
+# plan's boundary selection (~7.4s), so the 15-second per-test deadline stays.
+if [[ "${PREBUILT}" == 1 ]]; then
+  run_step unit 10m lab 'block-storage-lab test (prebuilt)' -- env TEST_SUITE_SECONDS=300 "${LAB}" test
+else
+  run_step unit 10m lab 'TEST_SUITE_SECONDS=300 make test' -- env TEST_SUITE_SECONDS=300 make --no-print-directory test
+fi
+if [[ "${PREBUILT}" == 1 ]]; then
+  run_step blockcheck 10m totals 'blockcheck testbin (prebuilt)' -- "${BUNDLE}/testbins/blockcheck"
+else
+  run_step blockcheck 10m totals 'make test-blockcheck-checker' -- make --no-print-directory test-blockcheck-checker
+fi
 run_step python-tools 5m totals 'make test-python' -- make --no-print-directory test-python
-run_step compaction-small 20m totals 'make test-compaction-small' -- make --no-print-directory test-compaction-small
+if [[ "${PREBUILT}" == 1 ]]; then
+  run_step compaction-small 20m totals 'compaction_small testbin + msfblkctl (prebuilt)' -- bash -c '
+    set -eu
+    root="$1"; testbins="$2"; rel="$3"
+    dir="$(mktemp -d)"; trap "rm -rf -- \"${dir}\"" EXIT
+    cd "${root}/rust"
+    BLOCK_STORAGE_SMALL_FIXTURE="${dir}" timeout --kill-after=5s 120s "${testbins}/compaction-small" --ignored --nocapture
+    timeout --kill-after=5s 60s "${rel}/msfblkctl" info --segments "${dir}/backing.img"
+    timeout --kill-after=5s 60s "${rel}/msfblkctl" check "${dir}/backing.img"' _ "${ROOT}" "${BUNDLE}/testbins" "${BUNDLE}/bin/release"
+else
+  run_step compaction-small 20m totals 'make test-compaction-small' -- make --no-print-directory test-compaction-small
+fi
 # ADR-05 backing faults on regular files: model controls, descriptor survival,
 # lost writeback (FSYNC-01), and a seeded fault plan that must replay to the same trace.
-run_step fault-dst 10m totals 'make test-dst' -- make --no-print-directory test-dst
-run_step fsync01 10m totals 'make test-fsync01' -- make --no-print-directory test-fsync01
+if [[ "${PREBUILT}" == 1 ]]; then
+  run_step fault-dst 10m totals 'fault model + descriptor_survival (prebuilt)' -- bash -c '
+    set -eu
+    root="$1"; testbins="$2"
+    python3 -B -m unittest discover -v -s "${root}/tools/adr05-fault-lab/model"
+    "${testbins}/library" descriptor_survival --nocapture' _ "${ROOT}" "${BUNDLE}/testbins"
+else
+  run_step fault-dst 10m totals 'make test-dst' -- make --no-print-directory test-dst
+fi
+if [[ "${PREBUILT}" == 1 ]]; then
+  run_step fsync01 10m totals 'fsync01 library testbin (prebuilt)' -- "${BUNDLE}/testbins/library" fsync01 --nocapture --test-threads=1
+else
+  run_step fsync01 10m totals 'make test-fsync01' -- make --no-print-directory test-fsync01
+fi
 readonly SEED_DIR="${RUN_DIR}/fault-seed"
-run_step fault-seed 10m totals 'make test-fault-seed SEED=42' -- bash -c '
-  mkdir -p "$1" &&
-  make --no-print-directory test-fault-seed SEED=42 OUT="$1/generated" &&
-  make --no-print-directory test-fault-seed PLAN="$1/generated/plan.txt" OUT="$1/replayed" &&
-  cmp "$1/generated/trace.txt" "$1/replayed/trace.txt" && echo "seed 42 replay: identical trace"' _ "${SEED_DIR}"
+if [[ "${PREBUILT}" == 1 ]]; then
+  run_step fault-seed 10m totals 'seeded_dst replay (prebuilt)' -- bash -c '
+    set -eu
+    seed_dir="$1"; root="$2"; testbins="$3"
+    mkdir -p "${seed_dir}"
+    env SEED=42 OUT="${seed_dir}/generated" DST_ROOT="${root}" "${testbins}/library" tests::seeded_dst::replay_from_environment --exact --ignored --nocapture
+    env PLAN="${seed_dir}/generated/plan.txt" OUT="${seed_dir}/replayed" DST_ROOT="${root}" "${testbins}/library" tests::seeded_dst::replay_from_environment --exact --ignored --nocapture
+    cmp "${seed_dir}/generated/trace.txt" "${seed_dir}/replayed/trace.txt" && echo "seed 42 replay: identical trace"' _ "${SEED_DIR}" "${ROOT}" "${BUNDLE}/testbins"
+else
+  run_step fault-seed 10m totals 'make test-fault-seed SEED=42' -- bash -c '
+    mkdir -p "$1" &&
+    make --no-print-directory test-fault-seed SEED=42 OUT="$1/generated" &&
+    make --no-print-directory test-fault-seed PLAN="$1/generated/plan.txt" OUT="$1/replayed" &&
+    cmp "$1/generated/trace.txt" "$1/replayed/trace.txt" && echo "seed 42 replay: identical trace"' _ "${SEED_DIR}"
+fi
 # ADR-05 fault lab: guest probe + engine checkpoint against ext4 on a dedicated second
 # disk (qsd check_scratch rejects the root disk, so loopback-on-root cannot stand in).
 # test-fault needs SCRATCH/DEVICE; provision them when a disk is present, else skip.
@@ -159,11 +244,24 @@ else
   readonly FL_SCRATCH="${fl_mount}/probe"
   sudo mkdir -p "${FL_SCRATCH}"
   sudo chown "$(id -u):$(id -g)" "${FL_SCRATCH}"
-  run_step fault-lab 10m totals 'make test-fault SCRATCH=... DEVICE=...' -- \
-    env SCRATCH="${FL_SCRATCH}" DEVICE="${fault_lab_device}" make --no-print-directory test-fault
+  if [[ "${PREBUILT}" == 1 ]]; then
+    run_step fault-lab 10m totals 'fault lab probe + checkpoint (prebuilt)' -- bash -c '
+      set -eu
+      root="$1"; scratch="$2"; device="$3"; bundle="$4"
+      (cd "${root}/tools/adr05-fault-lab" && cc -std=c11 -Wall -Wextra -Werror -O2 -o probe-io probe-io.c -luring)
+      timeout -k 5s 90s python3 -B -u "${root}/tools/adr05-fault-lab/guest-probe.py" "${scratch}" "${device}"
+      timeout -k 5s 90s python3 -B -u "${root}/tools/adr05-fault-lab/engine-checkpoint.py" "${scratch}" "${device}" "${bundle}/bin/debug/adr05-engine"' _ "${ROOT}" "${FL_SCRATCH}" "${fault_lab_device}" "${BUNDLE}"
+  else
+    run_step fault-lab 10m totals 'make test-fault SCRATCH=... DEVICE=...' -- \
+      env SCRATCH="${FL_SCRATCH}" DEVICE="${fault_lab_device}" make --no-print-directory test-fault
+  fi
   [[ "${fl_unmount}" == 1 ]] && sudo umount "${fl_mount}" 2> /dev/null || true
 fi
-run_step acceptance 75m lab 'make test-acceptance' -- make --no-print-directory test-acceptance
+if [[ "${PREBUILT}" == 1 ]]; then
+  run_step acceptance 75m lab 'block-storage-lab engine-crash (prebuilt)' -- "${LAB}" engine-crash
+else
+  run_step acceptance 75m lab 'make test-acceptance' -- make --no-print-directory test-acceptance
+fi
 
 # 2. Live ublk devices.
 reason="$(ublk_reason)"
@@ -171,19 +269,29 @@ if [[ -n "${reason}" ]]; then
   skip_step ublk-fio 'make test-ublk-fio' "${reason}"
   skip_step device-backing 'make test-device-backing' "${reason}"
 else
-  run_step ublk-fio 15m none 'make test-ublk-fio' -- make --no-print-directory test-ublk-fio
+  if [[ "${PREBUILT}" == 1 ]]; then
+    run_step ublk-fio 15m none 'block-storage-lab ublk-fio (prebuilt)' -- "${BUNDLE}/bin/failpoints/block-storage-lab" ublk-fio
+  else
+    run_step ublk-fio 15m none 'make test-ublk-fio' -- make --no-print-directory test-ublk-fio
+  fi
   # Nested-ublk field test (BUG-1/BUG-4 regressions): the outer daemon serves a tmpfs file
   # as /dev/ublkbN and the inner daemon serves that; format refusal, blkdiscard segment
   # release, and msfblkctl check on the device. No root, no second disk.
-  run_step device-backing 15m none 'make test-device-backing' -- make --no-print-directory test-device-backing
+  if [[ "${PREBUILT}" == 1 ]]; then
+    run_step device-backing 15m none 'nested-ublk + release bundle (prebuilt)' -- bash -c 'cd "$1/rust" && timeout --kill-after=10s 300s "$2" "$3"' _ "${ROOT}" "${ROOT}/tools/device-backing/nested-ublk.sh" "${BUNDLE}/bin/release"
+  else
+    run_step device-backing 15m none 'make test-device-backing' -- make --no-print-directory test-device-backing
+  fi
 fi
 
 # 3. Live mounts through the installed sudo helper. Each preflight creates nothing.
 ext4_reason="${reason}"; xfs_reason="${reason}"
 [[ -z "${reason}" ]] && { ext4_reason="$(preflight check-ext4)"; xfs_reason="$(preflight check-xfs)"; }
 if [[ -n "${ext4_reason}" ]]; then skip_step ext4 'make test-ext4' "${ext4_reason}"
+elif [[ "${PREBUILT}" == 1 ]]; then run_step ext4 15m none 'block-storage-lab ext4 (prebuilt)' -- "${LAB}" ext4
 else run_step ext4 15m none 'make test-ext4' -- make --no-print-directory test-ext4; fi
 if [[ -n "${xfs_reason}" ]]; then skip_step xfs 'make test-xfs' "${xfs_reason}"
+elif [[ "${PREBUILT}" == 1 ]]; then run_step xfs 15m none 'block-storage-lab xfs (prebuilt)' -- "${LAB}" xfs
 else run_step xfs 15m none 'make test-xfs' -- make --no-print-directory test-xfs; fi
 
 # 4. SQLite: standalone adapter probes, then the live filesystem matrices.
@@ -202,6 +310,14 @@ for step in sqlite-probe:test-sqlite:ext4 sqlite-ext4:test-sqlite-ext4:ext4 sqli
   [[ -z "${reason}" && "${filesystem}" == ext4 ]] && reason="${ext4_reason}"
   [[ -z "${reason}" && "${filesystem}" == xfs ]] && reason="${xfs_reason}"
   if [[ -n "${reason}" ]]; then skip_step "${name}" "make ${target}" "${reason}"
+  elif [[ "${PREBUILT}" == 1 ]]; then
+    case "${target}" in
+      test-sqlite) lab_mode=sqlite-probe ;;
+      test-sqlite-ext4) lab_mode=sqlite-ext4 ;;
+      test-sqlite-xfs) lab_mode=sqlite-xfs ;;
+      *) lab_mode="" ;;
+    esac
+    run_step "${name}" 30m none "block-storage-lab ${lab_mode} (prebuilt)" -- "${LAB}" "${lab_mode}"
   else run_step "${name}" 30m none "make ${target}" -- make --no-print-directory "${target}"; fi
 done
 
@@ -224,6 +340,7 @@ dirty=no
   printf '| Step | Result | Tests | Time | Rerun | Output |\n|---|---|---|---|---|---|\n'
   printf '%s\n' "${ROWS[@]}"
   if [[ "${#SKIPS[@]}" != 0 ]]; then printf '\n## Skipped\n\n'; printf '%s\n' "${SKIPS[@]}"; fi
+  if [[ "${#NA[@]}" != 0 ]]; then printf '\n## Not applicable\n\n'; printf '%s\n' "${NA[@]}"; fi
   if [[ "${#FAILS[@]}" != 0 ]]; then printf '\n## Failed\n\n'; printf '%s\n' "${FAILS[@]}"; fi
 } > "${SUMMARY}"
 

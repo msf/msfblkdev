@@ -367,8 +367,8 @@ fn failed_fio_records_both_outputs_before_returning_status_error() {
     let stderr = root.join("fio.stderr");
     fs::write(&stdout, "fio stdout root cause\n").unwrap();
     fs::write(&stderr, "fio stderr root cause\n").unwrap();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let mut evidence = Evidence::create_ublk(repo, "test").unwrap();
+    let repo = crate::repo::repo_root();
+    let mut evidence = Evidence::create_ublk(&repo, "test").unwrap();
     let evidence_path = evidence.path().to_owned();
 
     let error = scenario_run::record_fio_success(
@@ -400,8 +400,8 @@ fn kill_daemon_requires_and_records_exact_sigkill() {
         child: Some(ManagedChild::spawn(&mut command).unwrap()),
         ..Resources::default()
     };
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let mut evidence = Evidence::create_ublk(repo, "test").unwrap();
+    let repo = crate::repo::repo_root();
+    let mut evidence = Evidence::create_ublk(&repo, "test").unwrap();
     let evidence_path = evidence.path().to_owned();
 
     scenario_run::kill_daemon(&mut resources, Duration::from_secs(2), &mut evidence).unwrap();
@@ -434,8 +434,8 @@ fn kill_daemon_rejects_a_different_unsuccessful_exit() {
         child: Some(child),
         ..Resources::default()
     };
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let mut evidence = Evidence::create_ublk(repo, "test").unwrap();
+    let repo = crate::repo::repo_root();
+    let mut evidence = Evidence::create_ublk(&repo, "test").unwrap();
     let evidence_path = evidence.path().to_owned();
 
     let error = scenario_run::kill_daemon(&mut resources, Duration::from_secs(2), &mut evidence)
@@ -633,8 +633,8 @@ fn assert_identity_cleanup(
         backing: Some(backing),
         ..Resources::default()
     };
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let mut evidence = Evidence::create_ublk(repo, "test").unwrap();
+    let repo = crate::repo::repo_root();
+    let mut evidence = Evidence::create_ublk(&repo, "test").unwrap();
     let evidence_path = evidence.path().to_owned();
 
     let result = cleanup_error_with(
