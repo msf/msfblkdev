@@ -128,14 +128,37 @@ run_step fault-seed 10m totals 'make test-fault-seed SEED=42' -- bash -c '
   make --no-print-directory test-fault-seed SEED=42 OUT="$1/generated" &&
   make --no-print-directory test-fault-seed PLAN="$1/generated/plan.txt" OUT="$1/replayed" &&
   cmp "$1/generated/trace.txt" "$1/replayed/trace.txt" && echo "seed 42 replay: identical trace"' _ "${SEED_DIR}"
+# ADR-05 fault lab: guest probe + engine checkpoint against ext4 on a dedicated second
+# disk (qsd check_scratch rejects the root disk, so loopback-on-root cannot stand in).
+# test-fault needs SCRATCH/DEVICE; provision them when the disk is present, else skip.
+fault_lab_device="${FAULT_LAB_DEVICE:-/dev/vdb}"
+if [[ ! -b "${fault_lab_device}" ]]; then
+  skip_step fault-lab 'make test-fault' "no dedicated fault-lab disk (${fault_lab_device} absent); attach one (template additionalDisks) or set FAULT_LAB_DEVICE"
+else
+  fl_mount=/mnt/msfblkdev-fault-scratch
+  sudo blkid "${fault_lab_device}" 2>/dev/null | grep -q 'TYPE="ext4"' || sudo mkfs.ext4 -q -F "${fault_lab_device}"
+  sudo mkdir -p "${fl_mount}"
+  findmnt -rn "${fl_mount}" > /dev/null 2>&1 || sudo mount "${fault_lab_device}" "${fl_mount}"
+  readonly FL_SCRATCH="${fl_mount}/probe"
+  sudo mkdir -p "${FL_SCRATCH}"
+  sudo chown "$(id -u):$(id -g)" "${FL_SCRATCH}"
+  run_step fault-lab 10m totals 'make test-fault SCRATCH=... DEVICE=...' -- \
+    env SCRATCH="${FL_SCRATCH}" DEVICE="${fault_lab_device}" make --no-print-directory test-fault
+  sudo umount "${fl_mount}" 2> /dev/null || true
+fi
 run_step acceptance 75m lab 'make test-acceptance' -- make --no-print-directory test-acceptance
 
-# 2. Live ublk device.
+# 2. Live ublk devices.
 reason="$(ublk_reason)"
 if [[ -n "${reason}" ]]; then
   skip_step ublk-fio 'make test-ublk-fio' "${reason}"
+  skip_step device-backing 'make test-device-backing' "${reason}"
 else
   run_step ublk-fio 15m none 'make test-ublk-fio' -- make --no-print-directory test-ublk-fio
+  # Nested-ublk field test (BUG-1/BUG-4 regressions): the outer daemon serves a tmpfs file
+  # as /dev/ublkbN and the inner daemon serves that; format refusal, blkdiscard segment
+  # release, and msfblkctl check on the device. No root, no second disk.
+  run_step device-backing 15m none 'make test-device-backing' -- make --no-print-directory test-device-backing
 fi
 
 # 3. Live mounts through the installed sudo helper. Each preflight creates nothing.

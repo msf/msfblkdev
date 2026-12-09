@@ -14,8 +14,17 @@ images:
   digest: "sha512:3d4655799e64ca93f51832da31101188f28e01cb14fec2164ac9a7a5f70f303b80f72e9632498dd9cb0099ad04b12c186bffe4f0cd50c5e739faa3ee85007eb0"
 
 cpus: 4
-memory: "6GiB"
+# Deliberately small: hopper shares its RAM with live services (30 GiB total, ~20 GiB in
+# use at setup time). The full matrix fits inside this cap; the hard limit keeps the VM
+# from crowding them out.
+memory: "3GiB"
 disk: "30GiB"
+# Dedicated scratch disk for the ADR-05 fault lab (make test-fault requires ext4 on a disk
+# separate from the root disk). test-all.sh skips fault-lab cleanly when this is absent.
+additionalDisks:
+- name: fault-scratch
+  location: "{{.Dir}}/fault-scratch.qcow2"
+  size: "2GiB"
 mounts: []
 containerd:
   system: false
