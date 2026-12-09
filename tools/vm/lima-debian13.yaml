@@ -36,11 +36,13 @@ provision:
     #!/bin/bash
     set -eux -o pipefail
     # scripts/vm.sh sync_repo needs git in the guest before the first sync; the
-    # generic cloud image ships without it. Guarded so a re-run provision does
-    # not pay for apt-get update when the packages are already present.
-    if ! dpkg -s git >/dev/null 2>&1; then
+    # generic cloud image ships without it. fuse3 + qemu-utils back the ADR-05
+    # fault lab's FUSE export (fusermount3, qemu-storage-daemon). Guarded so a
+    # re-run provision does not pay for apt-get update when the packages are
+    # already present.
+    if ! dpkg -s git fuse3 qemu-utils >/dev/null 2>&1; then
       apt-get update -qq
-      apt-get install -y -qq git
+      apt-get install -y -qq git fuse3 qemu-utils
     fi
     # A tmpfs /tmp defaults to half of RAM. The XFS preflight needs 4 GiB free for its sparse
     # backing ceiling; the tests write far less, so raise only the limit.

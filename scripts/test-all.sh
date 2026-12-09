@@ -132,13 +132,19 @@ run_step fault-seed 10m totals 'make test-fault-seed SEED=42' -- bash -c '
 # disk (qsd check_scratch rejects the root disk, so loopback-on-root cannot stand in).
 # test-fault needs SCRATCH/DEVICE; provision them when a disk is present, else skip.
 # Lima auto-formats and mounts managed disks (vdb1 at /mnt/lima-<name>); respect that.
+fault_lab_skip=""
+command -v fusermount3 > /dev/null || fault_lab_skip="fuse3 missing (no fusermount3); install fuse3"
+command -v qemu-storage-daemon > /dev/null ||
+  fault_lab_skip="${fault_lab_skip:+${fault_lab_skip}; }qemu-utils missing (no qemu-storage-daemon); install qemu-utils"
 fault_lab_device="${FAULT_LAB_DEVICE:-}"
 if [[ -z "${fault_lab_device}" ]]; then
   for cand in /dev/vdb1 /dev/vdb; do
     [[ -b "${cand}" ]] && { fault_lab_device="${cand}"; break; }
   done
 fi
-if [[ -z "${fault_lab_device}" ]]; then
+if [[ -n "${fault_lab_skip}" ]]; then
+  skip_step fault-lab 'make test-fault' "${fault_lab_skip}"
+elif [[ -z "${fault_lab_device}" ]]; then
   skip_step fault-lab 'make test-fault' "no dedicated fault-lab disk; attach one (template additionalDisks + limactl disk create) or set FAULT_LAB_DEVICE"
 else
   sudo blkid "${fault_lab_device}" 2>/dev/null | grep -q 'TYPE="ext4"' || sudo mkfs.ext4 -q -F "${fault_lab_device}"
