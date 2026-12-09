@@ -130,21 +130,32 @@ run_step fault-seed 10m totals 'make test-fault-seed SEED=42' -- bash -c '
   cmp "$1/generated/trace.txt" "$1/replayed/trace.txt" && echo "seed 42 replay: identical trace"' _ "${SEED_DIR}"
 # ADR-05 fault lab: guest probe + engine checkpoint against ext4 on a dedicated second
 # disk (qsd check_scratch rejects the root disk, so loopback-on-root cannot stand in).
-# test-fault needs SCRATCH/DEVICE; provision them when the disk is present, else skip.
-fault_lab_device="${FAULT_LAB_DEVICE:-/dev/vdb}"
-if [[ ! -b "${fault_lab_device}" ]]; then
-  skip_step fault-lab 'make test-fault' "no dedicated fault-lab disk (${fault_lab_device} absent); attach one (template additionalDisks) or set FAULT_LAB_DEVICE"
+# test-fault needs SCRATCH/DEVICE; provision them when a disk is present, else skip.
+# Lima auto-formats and mounts managed disks (vdb1 at /mnt/lima-<name>); respect that.
+fault_lab_device="${FAULT_LAB_DEVICE:-}"
+if [[ -z "${fault_lab_device}" ]]; then
+  for cand in /dev/vdb1 /dev/vdb; do
+    [[ -b "${cand}" ]] && { fault_lab_device="${cand}"; break; }
+  done
+fi
+if [[ -z "${fault_lab_device}" ]]; then
+  skip_step fault-lab 'make test-fault' "no dedicated fault-lab disk; attach one (template additionalDisks + limactl disk create) or set FAULT_LAB_DEVICE"
 else
-  fl_mount=/mnt/msfblkdev-fault-scratch
   sudo blkid "${fault_lab_device}" 2>/dev/null | grep -q 'TYPE="ext4"' || sudo mkfs.ext4 -q -F "${fault_lab_device}"
-  sudo mkdir -p "${fl_mount}"
-  findmnt -rn "${fl_mount}" > /dev/null 2>&1 || sudo mount "${fault_lab_device}" "${fl_mount}"
+  fl_mount="$(findmnt -rn -S "${fault_lab_device}" -o TARGET 2>/dev/null | head -1)"
+  fl_unmount=0
+  if [[ -z "${fl_mount}" ]]; then
+    fl_mount=/mnt/msfblkdev-fault-scratch
+    sudo mkdir -p "${fl_mount}"
+    sudo mount "${fault_lab_device}" "${fl_mount}"
+    fl_unmount=1
+  fi
   readonly FL_SCRATCH="${fl_mount}/probe"
   sudo mkdir -p "${FL_SCRATCH}"
   sudo chown "$(id -u):$(id -g)" "${FL_SCRATCH}"
   run_step fault-lab 10m totals 'make test-fault SCRATCH=... DEVICE=...' -- \
     env SCRATCH="${FL_SCRATCH}" DEVICE="${fault_lab_device}" make --no-print-directory test-fault
-  sudo umount "${fl_mount}" 2> /dev/null || true
+  [[ "${fl_unmount}" == 1 ]] && sudo umount "${fl_mount}" 2> /dev/null || true
 fi
 run_step acceptance 75m lab 'make test-acceptance' -- make --no-print-directory test-acceptance
 
