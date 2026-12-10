@@ -224,8 +224,13 @@ fn batched_checkpoint_survives_sigkill_before_root_publication() -> io::Result<(
         DESCRIPTOR_WRITE_COMPLETE_FAILPOINT.to_owned(),
         DESCRIPTOR_FSYNC_COMPLETE_FAILPOINT.to_owned(),
     ];
-    for boundary in &boundaries {
-        for _ in 0..configured_crash_test_plan(boundaries.len() as u64)?.repetitions {
+    let plan = configured_crash_test_plan(boundaries.len() as u64)?;
+    for boundary in plan
+        .boundary_indices
+        .iter()
+        .map(|&index| &boundaries[index as usize])
+    {
+        for _ in 0..plan.repetitions {
             let backing = fixture(PAGES)?;
             let mut volume = open_live_with_options(&backing.0, options(PAGES))?;
             dirty(&mut volume, PAGES)?;
