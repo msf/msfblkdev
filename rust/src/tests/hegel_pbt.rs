@@ -13,12 +13,12 @@
 //! exact error kinds, exact operation counts and boundary scales the properties
 //! deliberately do not re-assert.
 //!
-//! Run with `cargo test --features lab --lib hegel_pbt`. `#[hegel::test]` bodies
+//! Run with `cargo test --lib hegel_pbt`. `#[hegel::test]` bodies
 //! return `()` — failures surface as panics, which Hegel shrinks. Case counts stay
 //! modest so the lib suite keeps its deadline budgets.
 use super::*;
 use crate::io_accounting::{Reader, Snapshot, Writer};
-use crate::{RootStatus, SelectionMode};
+use crate::{MaintenanceStep, RootStatus, SelectionMode};
 use hegel::TestCase;
 use hegel::generators as gs;
 use std::path::PathBuf;
@@ -460,6 +460,8 @@ fn churned_images_agree_across_view_check_and_space_usage(tc: TestCase) {
         write_buffer_bytes: 8 * block,
         // The smallest interval publishes often, so roots move during the churn.
         checkpoint_after_bytes: crate::MAXIMUM_RECORD_BLOCKS * block,
+        // Inline cleaner + the ManualClock below make the churn deterministic.
+        cleaner: crate::CleanerMode::Inline,
         ..VolumeOpenOptions::default()
     };
     let mut volume = open_live_with_options(&backing.0, options).expect("open");
@@ -469,6 +471,8 @@ fn churned_images_agree_across_view_check_and_space_usage(tc: TestCase) {
             .expect("initial write");
     }
     volume.flush().expect("flush");
+    // A ManualClock keeps the churn's maintenance deterministic across seed replays.
+    let clock = crate::clock::ManualClock::new(std::time::Instant::now());
     for version in 1..=rounds {
         for offset in 0..hot {
             let lba = offset * (volume_blocks / hot).max(1);
@@ -478,11 +482,7 @@ fn churned_images_agree_across_view_check_and_space_usage(tc: TestCase) {
         }
         volume.flush().expect("flush");
         volume
-            .maintain_for(
-                SelectionMode::Idle,
-                Duration::from_millis(1),
-                &crate::MonotonicClock,
-            )
+            .maintain_for(SelectionMode::Idle, Duration::from_millis(1), &clock)
             .expect("idle maintenance");
     }
     volume.close().expect("clean close");
@@ -545,7 +545,7 @@ fn churned_images_agree_across_view_check_and_space_usage(tc: TestCase) {
 
 /// ENOSPC atomicity over the hand-proven one-write geometry (five tiny segments hold
 /// exactly one write-through record): the first rejected write must fail with ENOSPC,
-/// change no mapping, latch nothing failed, and leave the last successful value
+/// change no mapping, latch nothing failed, and leave every successful value
 /// readable live and after recovery. Generated: the volume size, the fill values and
 /// the distinct-then-overwrite attempt pattern; the failure contract is asserted, not
 /// the record count.
@@ -555,7 +555,7 @@ fn rejected_writes_never_publish_and_the_last_success_survives(tc: TestCase) {
     let backing = TemporaryBacking::new().expect("temporary backing");
     format_segments(&backing, volume_blocks, 5, TINY_SEGMENT_BLOCKS).expect("format");
     let mut volume = open_live(&backing.0).expect("open");
-    let mut last_fill = None;
+    let mut successes: Vec<(u32, u8)> = Vec::new();
     let mut pre_attempt = mapping_arrays(&volume).expect("mapping snapshot");
     let mut enospc = false;
     // Distinct LBAs first (no garbage for reclaim to recycle), then overwrites.
@@ -564,7 +564,7 @@ fn rejected_writes_never_publish_and_the_last_success_survives(tc: TestCase) {
         let fill = tc.draw(gs::integers::<u8>());
         match volume.write_block(lba, &[fill; BLOCK_SIZE]) {
             Ok(()) => {
-                last_fill = Some(fill);
+                successes.push((lba, fill));
                 pre_attempt = mapping_arrays(&volume).expect("mapping snapshot");
             }
             Err(error) => {
@@ -582,7 +582,10 @@ fn rejected_writes_never_publish_and_the_last_success_survives(tc: TestCase) {
         enospc,
         "{volume_blocks} LBAs on the one-write geometry never filled"
     );
-    let last = last_fill.expect("at least one write succeeded before the rejection");
+    assert!(
+        !successes.is_empty(),
+        "at least one write succeeded before the rejection"
+    );
     assert!(
         !volume.failed,
         "a rejected write must not latch the volume failed"
@@ -593,16 +596,16 @@ fn rejected_writes_never_publish_and_the_last_success_survives(tc: TestCase) {
         "the rejected write changed the mapping"
     );
     let mut actual = [0u8; BLOCK_SIZE];
-    volume.read_block(0, &mut actual).expect("live read");
-    assert_eq!(actual, [last; BLOCK_SIZE], "last successful value, live");
+    for &(lba, fill) in &successes {
+        volume.read_block(lba, &mut actual).expect("live read");
+        assert_eq!(actual, [fill; BLOCK_SIZE], "successful LBA {lba}, live");
+    }
     volume.close().expect("close");
     let mut reopened = open_live(&backing.0).expect("reopen");
-    let mut actual = [0u8; BLOCK_SIZE];
-    reopened.read_block(0, &mut actual).expect("recovered read");
-    assert_eq!(
-        actual, [last; BLOCK_SIZE],
-        "last successful value after recovery"
-    );
+    for &(lba, fill) in &successes {
+        reopened.read_block(lba, &mut actual).expect("recovered read");
+        assert_eq!(actual, [fill; BLOCK_SIZE], "successful LBA {lba} after recovery");
+    }
     reopened.close().expect("close");
     let mut findings = Vec::new();
     let report = crate::check(&backing.0, &mut |finding| findings.push(finding.clone()))
@@ -825,10 +828,14 @@ fn the_planned_reserve_is_what_open_live_actually_reserves(tc: TestCase) {
     );
 }
 
+/// Bytes per mapping-cache page: one [`MappingEntries`]. Pinned by
+/// `mapping_cache::tests`; derived here so the property cannot drift from it.
+const CACHE_PAGE_BYTES: u64 = std::mem::size_of::<crate::mapping_cache::MappingEntries>() as u64;
+
 /// Cache configuration reports structural bounds for any generated volume size and
 /// budget: the requested budget is echoed, capacity stays within one page per
 /// volume page and within what the budget bought, allocation covers the capacity,
-/// the index layout is the documented constant, and a fresh cache has no hit rate.
+/// the cache page size is the named constant, and a fresh cache has no hit rate.
 /// The exact hit/miss counts stay hand-written: they are fixed-scenario evidence.
 #[hegel::test(test_cases = 30)]
 fn cache_configuration_reports_structural_bounds(tc: TestCase) {
@@ -876,12 +883,12 @@ fn cache_configuration_reports_structural_bounds(tc: TestCase) {
     );
     if let Some(requested) = budget {
         assert!(
-            capacity <= (requested / 4048).max(1),
+            capacity <= (requested / CACHE_PAGE_BYTES).max(1),
             "budget {requested} bought {capacity} pages: {initial:?}"
         );
     }
     assert!(
-        initial.cache.sizing.allocated_bytes as u64 >= capacity * 4048,
+        initial.cache.sizing.allocated_bytes as u64 >= capacity * CACHE_PAGE_BYTES,
         "allocation {initial:?} does not cover capacity {capacity}"
     );
     // index_bytes is deliberately not asserted: the hand-written test pins its exact
@@ -900,3 +907,182 @@ fn cache_configuration_reports_structural_bounds(tc: TestCase) {
     assert_eq!(bytes, [0u8; BLOCK_SIZE], "an unwritten LBA reads zero");
     volume.close().expect("close");
 }
+
+/// A generated operation history — write, overwrite, zero-write, discard, flush, idle
+/// and active maintenance, close/reopen — must agree with a simple in-memory model
+/// (LBA -> last value; an absent or discarded LBA reads zero) over any generated
+/// geometry. The history is sized from the live log capacity, so a typical case wraps
+/// the log and runs cleaning rather than trailing the append pointer; the property
+/// asserts it reached both, as the determinism gate does. Inline + ManualClock make
+/// every seed replay deterministic.
+#[hegel::test(test_cases = 10)]
+fn generated_history_wraps_the_log_and_matches_the_model(tc: TestCase) {
+    // Sized like the hand-written reclaim fixture (12x64, ~20% live): enough segments
+    // that reclaim always has a free target, and a modest volume so the live set stays
+    // well under log capacity instead of crowding it into ENOSPC.
+    let segments = tc.draw(gs::integers::<u64>().min_value(10).max_value(14));
+    let blocks_per_segment = tc.draw(gs::integers::<u32>().min_value(48).max_value(64));
+    let total = segments * u64::from(blocks_per_segment);
+    let volume_blocks = tc.draw(
+        gs::integers::<u32>()
+            .min_value((total / 8).max(1) as u32)
+            .max_value((total / 4).max(2) as u32),
+    );
+
+    let backing = TemporaryBacking::new().expect("temporary backing");
+    format_segments(&backing, volume_blocks, segments, blocks_per_segment).expect("format");
+    let options = VolumeOpenOptions {
+        // A one-block write buffer releases after every write, so appends ~= writes and
+        // repeated same-LBA writes cannot coalesce. A larger buffer coalesces them, and the
+        // log would never append past capacity (the wrap assertion could never hold).
+        write_buffer_bytes: BLOCK_SIZE as u64,
+        checkpoint_after_bytes: crate::MAXIMUM_RECORD_BLOCKS * BLOCK_SIZE as u64,
+        cleaner: crate::CleanerMode::Inline,
+        ..VolumeOpenOptions::default()
+    };
+    let clock = crate::clock::ManualClock::new(std::time::Instant::now());
+    let mut volume = open_live_with_options(&backing.0, options).expect("open");
+
+    // The live log capacity drives the sizing: three times it in appended writes is
+    // the hand-written reclaim test's proven wrap-and-reclaim workload.
+    let capacity_blocks =
+        (volume.space_usage().expect("space").log_capacity_bytes / BLOCK_SIZE as u64) as u32;
+    let writes = (3 * capacity_blocks).min(2000);
+
+    // LBA -> last written fill; an absent or discarded LBA reads zero.
+    let mut model: std::collections::BTreeMap<u32, u8> = std::collections::BTreeMap::new();
+    // log_writes and reclaim_stats are "since open" and reset on every reopen, so the
+    // wrap assertion accumulates across the whole generated history.
+    let mut total_appended = 0u64;
+    // freed_count is a per-open counter (the segment table rebuilds it from zero on every
+    // reopen), so segments freed across the whole history accumulate here.
+    let mut total_freed = 0u64;
+    // Reopen on a cadence (~4 per case), not on a per-operation roll: every reopen runs
+    // a full offline check, so an open-ended rate would dominate the runtime.
+    let reopen_every = (writes / 4).max(1);
+
+    for index in 0..writes {
+        // The append that wraps the log: write or overwrite one random LBA.
+        let lba = tc.draw(gs::integers::<u32>().min_value(0).max_value(volume_blocks - 1));
+        let fill = tc.draw(gs::integers::<u8>());
+        volume.write_block(lba, &[fill; BLOCK_SIZE]).expect("write");
+        model.insert(lba, fill);
+
+        // Interleave the rest of the generated history.
+        match tc.draw(gs::integers::<u8>().min_value(0).max_value(9)) {
+            6 => volume.flush().expect("flush"),
+            7 => {
+                volume
+                    .maintain_for(SelectionMode::Idle, Duration::from_millis(1), &clock)
+                    .expect("idle maintain");
+            }
+            8 => {
+                // One Active step, not maintain_for: Active never settles to Idle on a
+                // full log, and ManualClock does not advance to expire a slice, so a
+                // drain would spin. A single step exercises the path without the spin.
+                let _ = volume.maintain(SelectionMode::Active);
+            }
+            9 => {
+                // discard and write-zeroes leave the same durable effect: the range
+                // reads zero afterwards.
+                let count =
+                    tc.draw(gs::integers::<u32>().min_value(1).max_value(volume_blocks));
+                let start = tc.draw(
+                    gs::integers::<u32>()
+                        .min_value(0)
+                        .max_value(volume_blocks - count),
+                );
+                if tc.draw(gs::integers::<u8>()).is_multiple_of(2) {
+                    volume.discard_blocks(start, count).expect("discard");
+                } else {
+                    volume.write_zeroes(start, count).expect("write_zeroes");
+                }
+                for l in start..start + count {
+                    model.insert(l, 0);
+                }
+            }
+            _ => {}
+        }
+
+        // Periodic close/reopen: the persisted image must check clean (the checker needs
+        // the volume closed) and the recovered reads must match the model.
+        if index > 0 && index % reopen_every == 0 {
+            total_appended += volume.log_writes().appended_blocks();
+            total_freed += volume.reclaim_stats().segments_freed_total;
+            volume.close().expect("close");
+            check_clean(&backing.0);
+            let mut reopened = open_live_with_options(&backing.0, options).expect("reopen");
+            verify_model(&mut reopened, &model, volume_blocks);
+            volume = reopened;
+        }
+    }
+
+    // Drive idle cleaning to completion the way the determinism gate does. Under a
+    // ManualClock a slice only ends on Idle or Waiting, and Waiting must wait for the
+    // cleaner's events instead of moving on - a single maintain_for that lands on Waiting
+    // leaves the cleaning merely scheduled, never applied. Bounded so a stuck cleaner
+    // fails the case instead of hanging it.
+    let mut steps = 0usize;
+    loop {
+        steps += 1;
+        assert!(steps <= 4000, "idle cleaning never stopped");
+        let step = volume
+            .maintain_for(SelectionMode::Idle, Duration::from_secs(3600), &clock)
+            .expect("idle maintain");
+        match step {
+            MaintenanceStep::Waiting => {
+                if !volume
+                    .wait_for_cleaner(Duration::from_secs(20))
+                    .expect("wait for cleaner")
+                {
+                    break;
+                }
+            }
+            MaintenanceStep::Idle => break,
+            MaintenanceStep::Applied
+            | MaintenanceStep::Scanning
+            | MaintenanceStep::Published { .. } => {}
+        }
+    }
+    volume.flush().expect("flush");
+
+    // Fold the final instance's counters in, then assert the whole generated history
+    // reached the wrap (log_writes resets on every reopen).
+    total_appended += volume.log_writes().appended_blocks();
+    assert!(
+        total_appended > 2 * u64::from(capacity_blocks),
+        "the log wrapped: {total_appended} appended vs capacity {capacity_blocks}"
+    );
+    // A generated history does not guarantee partly-dead segments - shrunk discard draws
+    // collapse the live set - so victim selection is asserted by the determinism gate's
+    // fixed workload, not here. What every generated history does reach is reclaim freeing
+    // space over the wrap; that is this property's non-vacuity signal. The counter is
+    // per-open, so the final instance's share is folded into the accumulated total.
+    total_freed += volume.reclaim_stats().segments_freed_total;
+    assert!(total_freed > 0, "reclaim freed no segment over the history");
+
+    verify_model(&mut volume, &model, volume_blocks);
+    volume.close().expect("final close");
+    let mut reopened = open_live_with_options(&backing.0, options).expect("reopen");
+    verify_model(&mut reopened, &model, volume_blocks);
+    reopened.close().expect("final close");
+    check_clean(&backing.0);
+}
+
+/// Every LBA must read back the model's last value (zero when absent or discarded).
+fn verify_model(volume: &mut crate::Volume, model: &std::collections::BTreeMap<u32, u8>, volume_blocks: u32) {
+    let mut bytes = [0u8; BLOCK_SIZE];
+    for lba in 0..volume_blocks {
+        volume.read_block(lba, &mut bytes).expect("model read");
+        let expected = model.get(&lba).copied().unwrap_or(0);
+        assert_eq!(bytes, [expected; BLOCK_SIZE], "LBA {lba} disagrees with the model");
+    }
+}
+
+/// The offline checker must find nothing on the persisted image.
+fn check_clean(path: &std::path::Path) {
+    let mut findings = Vec::new();
+    crate::check(path, &mut |finding| findings.push(finding.clone())).expect("check");
+    assert!(findings.is_empty(), "checker findings: {findings:#?}");
+}
+
