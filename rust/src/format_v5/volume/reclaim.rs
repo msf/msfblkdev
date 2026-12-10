@@ -415,11 +415,9 @@ impl Volume {
     /// A descriptor that becomes readable when the cleaner has reported; a request loop polls
     /// it and then calls `maintain`. The threaded mode always has one; the inline mode does its
     /// work inside `send` and has nothing to poll, and the daemon selects the threaded mode.
-    pub fn cleaner_wakeup_fd(&self) -> RawFd {
-        self.reclaim
-            .cleaner
-            .wakeup_fd()
-            .expect("the inline cleaner has no wakeup descriptor")
+    /// `None` in the inline mode: there is no descriptor to poll.
+    pub fn cleaner_wakeup_fd(&self) -> Option<RawFd> {
+        self.reclaim.cleaner.wakeup_fd()
     }
 
     /// Applies every event the cleaner has reported and clears its wake-up, without running

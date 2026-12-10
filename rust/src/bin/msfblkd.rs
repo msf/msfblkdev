@@ -1238,7 +1238,14 @@ fn run_queue(
     let mut queue_error = None;
     let mut requests = request_counts::RequestCounts::new();
     let clock = MonotonicClock;
-    let mut maintenance = Maintenance::new(config, depth, volume.cleaner_wakeup_fd(), &clock);
+    let mut maintenance = Maintenance::new(
+        config,
+        depth,
+        volume
+            .cleaner_wakeup_fd()
+            .expect("the daemon opens the volume with the threaded cleaner"),
+        &clock,
+    );
     // The first tick runs after one idle wait, then maintenance settles into its own cadence.
     if let Err(error) = maintenance
         .arm_timer_for(&queue, config.idle_wait)

@@ -99,7 +99,12 @@ fn delayed_cleaner_reads_make_the_writer_wait_and_wake_it_through_the_descriptor
         "no writer reads while waiting"
     );
     assert!(volume.cleaner_outstanding() >= 1);
-    assert!(wakeup_readable(volume.cleaner_wakeup_fd(), CLEANER_WAIT));
+    assert!(wakeup_readable(
+        volume
+            .cleaner_wakeup_fd()
+            .expect("the threaded cleaner always has a wakeup descriptor"),
+        CLEANER_WAIT
+    ));
     while volume.cleaner_outstanding() > 0 {
         assert!(volume.wait_for_cleaner(CLEANER_WAIT)?);
     }
