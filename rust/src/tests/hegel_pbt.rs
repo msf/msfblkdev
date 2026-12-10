@@ -622,9 +622,11 @@ fn rejected_writes_never_publish_and_the_last_success_survives(tc: TestCase) {
 /// A dirty drop (flushed records, no close) leaves a tail the checker and the
 /// read-only view must agree on; reopening replays every written LBA; a clean close
 /// clears the tail. Generalises `check_validates_and_reports_the_tail_that_open_live_replays`
-/// over generated geometries and subsets. Tail *existence* is deliberately not
-/// asserted — checkpoint timing makes it placement-dependent — only agreement,
-/// replay and clearing.
+/// over generated geometries and subsets. Tail *existence* is asserted: the geometry
+/// appends at most 8 write records plus one `LbaDiscard` record per page chunk, far
+/// below the `MAXIMUM_RECORD_BLOCKS * BLOCK_SIZE` checkpoint threshold, and no other
+/// path publishes a checkpoint before the drop, so the flushed records always follow
+/// the last checkpoint.
 #[hegel::test(test_cases = 20)]
 fn dirty_drop_leaves_an_agreed_tail_that_replays_and_clears(tc: TestCase) {
     let segments = tc.draw(gs::integers::<u64>().min_value(12).max_value(16));
@@ -676,6 +678,10 @@ fn dirty_drop_leaves_an_agreed_tail_that_replays_and_clears(tc: TestCase) {
         "checker findings with a tail: {findings:#?}"
     );
     assert_eq!((report.errors, report.warnings), (0, 0));
+    assert!(
+        report.has_tail(),
+        "a dirty drop must leave a tail: the flushed records follow the last checkpoint"
+    );
     assert_eq!(
         report.tail, view.tail,
         "checker and view disagree on the tail"
