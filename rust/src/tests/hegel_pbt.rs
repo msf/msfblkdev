@@ -603,8 +603,13 @@ fn rejected_writes_never_publish_and_the_last_success_survives(tc: TestCase) {
     volume.close().expect("close");
     let mut reopened = open_live(&backing.0).expect("reopen");
     for &(lba, fill) in &successes {
-        reopened.read_block(lba, &mut actual).expect("recovered read");
-        assert_eq!(actual, [fill; BLOCK_SIZE], "successful LBA {lba} after recovery");
+        reopened
+            .read_block(lba, &mut actual)
+            .expect("recovered read");
+        assert_eq!(
+            actual, [fill; BLOCK_SIZE],
+            "successful LBA {lba} after recovery"
+        );
     }
     reopened.close().expect("close");
     let mut findings = Vec::new();
@@ -913,8 +918,10 @@ fn cache_configuration_reports_structural_bounds(tc: TestCase) {
 /// (LBA -> last value; an absent or discarded LBA reads zero) over any generated
 /// geometry. The history is sized from the live log capacity, so a typical case wraps
 /// the log and runs cleaning rather than trailing the append pointer; the property
-/// asserts it reached both, as the determinism gate does. Inline + ManualClock make
-/// every seed replay deterministic.
+/// asserts it reached both, as the determinism gate does. A fixed cold-set preamble
+/// (write every LBA, then overwrite the odd ones) keeps every segment about half dead
+/// whatever the generator draws or shrinks to, so the final drain must select a victim
+/// and relocate live data. Inline + ManualClock make every seed replay deterministic.
 #[hegel::test(test_cases = 10)]
 fn generated_history_wraps_the_log_and_matches_the_model(tc: TestCase) {
     // Sized like the hand-written reclaim fixture (12x64, ~20% live): enough segments
@@ -943,33 +950,76 @@ fn generated_history_wraps_the_log_and_matches_the_model(tc: TestCase) {
     let clock = crate::clock::ManualClock::new(std::time::Instant::now());
     let mut volume = open_live_with_options(&backing.0, options).expect("open");
 
-    // The live log capacity drives the sizing: three times it in appended writes is
-    // the hand-written reclaim test's proven wrap-and-reclaim workload.
-    let capacity_blocks =
-        (volume.space_usage().expect("space").log_capacity_bytes / BLOCK_SIZE as u64) as u32;
-    let writes = (3 * capacity_blocks).min(2000);
-
     // LBA -> last written fill; an absent or discarded LBA reads zero.
     let mut model: std::collections::BTreeMap<u32, u8> = std::collections::BTreeMap::new();
+
+    // Cold-set preamble: write every LBA, then overwrite every odd LBA once. Even LBAs
+    // are cold (no generated op touches them), so every preamble segment is ~50% dead
+    // whatever Hegel draws or shrinks to. The model includes the cold fills, so
+    // verify_model also proves relocated cold blocks survive. This is the gate's
+    // seal-then-overwrite step; it guarantees victim cleaning has work to do.
+    for lba in 0..volume_blocks {
+        volume
+            .write_block(lba, &[lba as u8; BLOCK_SIZE])
+            .expect("cold fill");
+    }
+    for lba in (1..volume_blocks).step_by(2) {
+        volume
+            .write_block(lba, &[(10_000 + lba) as u8; BLOCK_SIZE])
+            .expect("cold overwrite");
+    }
+    for lba in 0..volume_blocks {
+        model.insert(
+            lba,
+            if lba % 2 == 0 {
+                lba as u8
+            } else {
+                (10_000 + lba) as u8
+            },
+        );
+    }
+
+    // The live log capacity drives the sizing. Appending more than capacity data blocks
+    // forces the log to recycle at least one freed segment - the wrap signal asserted
+    // below - and writes = cap + 64 leaves a margin over the preamble's contribution
+    // (~0.19-0.375*cap appends) without tripling the case's cleaning work, which scales
+    // with the dead data the appends create.
+    let capacity_blocks =
+        (volume.space_usage().expect("space").log_capacity_bytes / BLOCK_SIZE as u64) as u32;
+    let writes = capacity_blocks + 64;
+
     // log_writes and reclaim_stats are "since open" and reset on every reopen, so the
     // wrap assertion accumulates across the whole generated history.
     let mut total_appended = 0u64;
     // freed_count is a per-open counter (the segment table rebuilds it from zero on every
     // reopen), so segments freed across the whole history accumulate here.
     let mut total_freed = 0u64;
+    // victims_selected and payloads_copied are per-open too; accumulated the same way.
+    let mut total_victims = 0u64;
+    let mut total_copied = 0u64;
     // Reopen on a cadence (~4 per case), not on a per-operation roll: every reopen runs
     // a full offline check, so an open-ended rate would dominate the runtime.
     let reopen_every = (writes / 4).max(1);
 
     for index in 0..writes {
-        // The append that wraps the log: write or overwrite one random LBA.
-        let lba = tc.draw(gs::integers::<u32>().min_value(0).max_value(volume_blocks - 1));
+        // The append that wraps the log: write or overwrite one random odd LBA. Even
+        // LBAs are the cold set; the generated loop never touches them, so every
+        // preamble segment stays about half dead and reclaim must relocate live data.
+        let k = tc.draw(
+            gs::integers::<u32>()
+                .min_value(0)
+                .max_value(volume_blocks / 2 - 1),
+        );
+        let lba = 2 * k + 1;
         let fill = tc.draw(gs::integers::<u8>());
         volume.write_block(lba, &[fill; BLOCK_SIZE]).expect("write");
         model.insert(lba, fill);
 
-        // Interleave the rest of the generated history.
-        match tc.draw(gs::integers::<u8>().min_value(0).max_value(9)) {
+        // Interleave the rest of the generated history. The opcode space is 0..19 so
+        // each op fires on ~5% of appends: enough to exercise every path in-history,
+        // rare enough that the per-call cleaning scans (the dominant cost) do not
+        // dominate the case. The final drain still runs idle cleaning to completion.
+        match tc.draw(gs::integers::<u8>().min_value(0).max_value(19)) {
             6 => volume.flush().expect("flush"),
             7 => {
                 volume
@@ -980,25 +1030,34 @@ fn generated_history_wraps_the_log_and_matches_the_model(tc: TestCase) {
                 // One Active step, not maintain_for: Active never settles to Idle on a
                 // full log, and ManualClock does not advance to expire a slice, so a
                 // drain would spin. A single step exercises the path without the spin.
-                let _ = volume.maintain(SelectionMode::Active);
+                volume
+                    .maintain(SelectionMode::Active)
+                    .expect("active maintain");
             }
             9 => {
                 // discard and write-zeroes leave the same durable effect: the range
-                // reads zero afterwards.
-                let count =
-                    tc.draw(gs::integers::<u32>().min_value(1).max_value(volume_blocks));
+                // reads zero afterwards. The drawn span is a span of k (the odd-LBA
+                // index) and each odd LBA is zeroed on its own: one contiguous range
+                // starting at an odd LBA would also cover the even LBAs between, and
+                // a zeroed cold set would remove the relocation work this property
+                // exists to prove. The span is capped so the per-LBA calls stay
+                // cheap even when Hegel draws large ranges.
+                let span_max = (volume_blocks / 2).min(8);
+                let count = tc.draw(gs::integers::<u32>().min_value(1).max_value(span_max));
                 let start = tc.draw(
                     gs::integers::<u32>()
                         .min_value(0)
-                        .max_value(volume_blocks - count),
+                        .max_value(volume_blocks / 2 - count),
                 );
-                if tc.draw(gs::integers::<u8>()).is_multiple_of(2) {
-                    volume.discard_blocks(start, count).expect("discard");
-                } else {
-                    volume.write_zeroes(start, count).expect("write_zeroes");
-                }
-                for l in start..start + count {
-                    model.insert(l, 0);
+                let zero = tc.draw(gs::integers::<u8>()).is_multiple_of(2);
+                for k in start..start + count {
+                    let lba = 2 * k + 1;
+                    if zero {
+                        volume.discard_blocks(lba, 1).expect("discard");
+                    } else {
+                        volume.write_zeroes(lba, 1).expect("write_zeroes");
+                    }
+                    model.insert(lba, 0);
                 }
             }
             _ => {}
@@ -1008,7 +1067,10 @@ fn generated_history_wraps_the_log_and_matches_the_model(tc: TestCase) {
         // the volume closed) and the recovered reads must match the model.
         if index > 0 && index % reopen_every == 0 {
             total_appended += volume.log_writes().appended_blocks();
-            total_freed += volume.reclaim_stats().segments_freed_total;
+            let stats = volume.reclaim_stats();
+            total_freed += stats.segments_freed_total;
+            total_victims += stats.victims_selected;
+            total_copied += stats.payloads_copied;
             volume.close().expect("close");
             check_clean(&backing.0);
             let mut reopened = open_live_with_options(&backing.0, options).expect("reopen");
@@ -1047,19 +1109,30 @@ fn generated_history_wraps_the_log_and_matches_the_model(tc: TestCase) {
     volume.flush().expect("flush");
 
     // Fold the final instance's counters in, then assert the whole generated history
-    // reached the wrap (log_writes resets on every reopen).
+    // reached the wrap (log_writes resets on every reopen). Appending more than capacity
+    // blocks means the log recycled at least one freed segment.
     total_appended += volume.log_writes().appended_blocks();
     assert!(
-        total_appended > 2 * u64::from(capacity_blocks),
+        total_appended > u64::from(capacity_blocks),
         "the log wrapped: {total_appended} appended vs capacity {capacity_blocks}"
     );
-    // A generated history does not guarantee partly-dead segments - shrunk discard draws
-    // collapse the live set - so victim selection is asserted by the determinism gate's
-    // fixed workload, not here. What every generated history does reach is reclaim freeing
-    // space over the wrap; that is this property's non-vacuity signal. The counter is
-    // per-open, so the final instance's share is folded into the accumulated total.
-    total_freed += volume.reclaim_stats().segments_freed_total;
+    // The cold-set preamble guarantees every preamble segment is ~50% dead whatever the
+    // generated history draws, so the final idle drain must select a victim and relocate
+    // live data. victims_selected and payloads_copied are per-open counters; the final
+    // instance's share is folded in before asserting.
+    let final_stats = volume.reclaim_stats();
+    total_freed += final_stats.segments_freed_total;
+    total_victims += final_stats.victims_selected;
+    total_copied += final_stats.payloads_copied;
     assert!(total_freed > 0, "reclaim freed no segment over the history");
+    assert!(
+        total_victims > 0,
+        "reclaim never selected a victim: the cold set was never relocated"
+    );
+    assert!(
+        total_copied > 0,
+        "reclaim selected victims but copied no payload: relocation moved no live data"
+    );
 
     verify_model(&mut volume, &model, volume_blocks);
     volume.close().expect("final close");
@@ -1070,12 +1143,19 @@ fn generated_history_wraps_the_log_and_matches_the_model(tc: TestCase) {
 }
 
 /// Every LBA must read back the model's last value (zero when absent or discarded).
-fn verify_model(volume: &mut crate::Volume, model: &std::collections::BTreeMap<u32, u8>, volume_blocks: u32) {
+fn verify_model(
+    volume: &mut crate::Volume,
+    model: &std::collections::BTreeMap<u32, u8>,
+    volume_blocks: u32,
+) {
     let mut bytes = [0u8; BLOCK_SIZE];
     for lba in 0..volume_blocks {
         volume.read_block(lba, &mut bytes).expect("model read");
         let expected = model.get(&lba).copied().unwrap_or(0);
-        assert_eq!(bytes, [expected; BLOCK_SIZE], "LBA {lba} disagrees with the model");
+        assert_eq!(
+            bytes, [expected; BLOCK_SIZE],
+            "LBA {lba} disagrees with the model"
+        );
     }
 }
 
@@ -1085,4 +1165,3 @@ fn check_clean(path: &std::path::Path) {
     crate::check(path, &mut |finding| findings.push(finding.clone())).expect("check");
     assert!(findings.is_empty(), "checker findings: {findings:#?}");
 }
-
