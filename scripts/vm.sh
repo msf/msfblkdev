@@ -103,7 +103,10 @@ vm_test() {
   stamp="$(date +%Y%m%dT%H%M%S)"
   results="${ROOT}/evidence/vm-test-${NAME}-${stamp}"
   guest "touch /tmp/vm-test-start" > /dev/null
-  guest "cd ${GUEST_REPO} && make --no-print-directory test-all" || status=$?
+  # BLOCK_STORAGE_PREBUILT=1: the guest runs the staged bundle, never cargo.
+  # FAULT_LAB_DEVICE: /dev/vdb1 in the guest is the template's own fault-scratch
+  # disk (Lima formats and mounts it); test-all.sh never auto-detects a disk.
+  guest "cd ${GUEST_REPO} && BLOCK_STORAGE_PREBUILT=1 FAULT_LAB_DEVICE=/dev/vdb1 make --no-print-directory test-all" || status=$?
   mkdir -p "${results}"
   guest "cd ${GUEST_REPO}/evidence && find . -newer /tmp/vm-test-start \\( -type f -o -type l \\) -print0 |
     tar --null -T - -czf -" | tar -xzf - -C "${results}"

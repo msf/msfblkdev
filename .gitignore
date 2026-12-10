@@ -2,6 +2,9 @@
 /tools/sqlite/__pycache__/
 /ublksrv/
 /rust/target/
+/target/
+/.hermes/
+/tools/adr05-fault-lab/probe-io
 /bin/
 /evidence/*.log
 /evidence/sqlite-*/
