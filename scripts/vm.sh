@@ -49,26 +49,34 @@ sync_repo() {
 
 # Builds every test binary and test executable on the host — the only build
 # environment — and stages them under target/vm-bundle for the guest. The guest
-# keeps the toolchain but never invokes it.
+# has no Rust toolchain: it never invokes cargo or rustc (the Rust clean room).
 build_bundle() {
   echo "Building the test bundle on the host"
   bash "${ROOT}/scripts/vm-bundle.sh" > /dev/null || fail 'scripts/vm-bundle.sh failed'
 }
 
 # lint is the host's job: the run-only guest has no cargo by design. Run fmt/clippy
-# here (the build environment) so `make vm-test` still covers it, and fail fast
-# before any VM work when the tree is unformatted or clippy-dirty.
+# here (the build environment) so `make vm-test` still covers it, fail fast before
+# any VM work, and record the result in the run's evidence directory — the guest
+# summary alone would mark lint N/A with no host proof (review 2026-12-10).
 lint_host() {
+  local log="$1"
   echo "Linting on the host (fmt + clippy)"
-  make --no-print-directory -C "${ROOT}" lint || fail 'make lint failed on the host (fmt/clippy)'
+  printf '# Host lint: make lint (cargo fmt --check + clippy -D warnings, both feature sets)\n\n' > "${log}"
+  make --no-print-directory -C "${ROOT}" lint >> "${log}" 2>&1 ||
+    fail "make lint failed on the host (see ${log#"${ROOT}"/})"
 }
 
 # Doc tests need rustdoc, which compiles documentation examples on the fly — they
 # cannot ship as prebuilt binaries, so the run-only guest skips them (the suite
-# prints "[doc] skipped"). Run them here on the host so `make vm-test` covers them too.
+# prints "[doc] skipped"). Run them here on the host so `make vm-test` covers them
+# too, and record the result in the run's evidence directory.
 doc_tests_host() {
+  local log="$1"
   echo "Running doc tests on the host"
-  (cd "${ROOT}/rust" && cargo test --quiet --doc --features lab) || fail 'host doc tests failed'
+  printf '# Host doc tests: cargo test --quiet --doc --features lab\n\n' > "${log}"
+  (cd "${ROOT}/rust" && cargo test --quiet --doc --features lab) >> "${log}" 2>&1 ||
+    fail "host doc tests failed (see ${log#"${ROOT}"/})"
 }
 
 # Copies the host-built bundle into the guest repo so test-all.sh runs it in
@@ -88,8 +96,12 @@ vm_setup() {
 
 # Copies every evidence file the run created into evidence/vm-test-<name>-<time>/ on the host.
 vm_test() {
-  lint_host
-  doc_tests_host
+  local stamp results status=0
+  stamp="$(date +%Y%m%dT%H%M%S)"
+  results="${ROOT}/evidence/vm-test-${NAME}-${stamp}"
+  mkdir -p "${results}"
+  lint_host "${results}/host-lint.log"
+  doc_tests_host "${results}/host-doc-tests.log"
   ensure_running
   build_bundle
   sync_repo
@@ -99,18 +111,24 @@ vm_test() {
   # guest-expanded $PWD (absolute) because the tilde in GUEST_REPO would not expand
   # inside the quoted env assignment.
   guest "cd ${GUEST_REPO} && sudo BLOCK_STORAGE_HELPER_BINARY=\"\$PWD/target/vm-bundle/bin/debug/block-storage-mount\" bash scripts/install-ext4-helper.sh"
-  local stamp status=0 results
-  stamp="$(date +%Y%m%dT%H%M%S)"
-  results="${ROOT}/evidence/vm-test-${NAME}-${stamp}"
   guest "touch /tmp/vm-test-start" > /dev/null
   # BLOCK_STORAGE_PREBUILT=1: the guest runs the staged bundle, never cargo.
   # FAULT_LAB_DEVICE: /dev/vdb1 in the guest is the template's own fault-scratch
   # disk (Lima formats and mounts it); test-all.sh never auto-detects a disk.
   guest "cd ${GUEST_REPO} && BLOCK_STORAGE_PREBUILT=1 FAULT_LAB_DEVICE=/dev/vdb1 make --no-print-directory test-all" || status=$?
-  mkdir -p "${results}"
   guest "cd ${GUEST_REPO}/evidence && find . -newer /tmp/vm-test-start \\( -type f -o -type l \\) -print0 |
     tar --null -T - -czf -" | tar -xzf - -C "${results}"
   ln -sfn "vm-test-${NAME}-${stamp}" "${ROOT}/evidence/vm-latest"
+  # Record the host-side results next to the guest evidence, so the evidence
+  # directory shows the lint/doc coverage the guest summary cannot (review 2026-12-10).
+  {
+    printf '# VM test run %s\n\n' "${stamp}"
+    printf -- '- Host lint: **pass** (`make lint`; log: `host-lint.log`)\n'
+    printf -- '- Host doc tests: **pass** (`cargo test --doc --features lab`; log: `host-doc-tests.log`)\n'
+    printf -- '- Toolchain: %s (pinned by rust/rust-toolchain.toml)\n' \
+      "$(cd "${ROOT}/rust" && rustc -V 2>/dev/null || echo unknown)"
+    printf -- '- Guest suite exit: %d (`test-all-latest/summary.md`)\n' "${status}"
+  } > "${results}/host-summary.md"
   printf '\nVM results: %s\nSummary:    evidence/vm-latest/test-all-latest/summary.md\n' "${results#"${ROOT}"/}"
   return "${status}"
 }
