@@ -152,6 +152,12 @@ if [[ "${BLOCK_STORAGE_PREBUILT:-}" == 1 ]]; then
   PREBUILT=1
   export BLOCK_STORAGE_TESTBINS_DIR="${BUNDLE}/testbins"
   export BLOCK_STORAGE_REPO="${ROOT}"
+  # Integration tests find their sibling binaries (msfblkctl, msfblkd) through the
+  # CARGO_BIN_EXE_* names, which cargo sets at compile time to host build paths.
+  # The guest has no cargo and no host paths, so point the names at the staged
+  # bundle binaries; the tests read them at runtime before the compile-time value.
+  export CARGO_BIN_EXE_msfblkctl="${BUNDLE}/bin/debug/msfblkctl"
+  export CARGO_BIN_EXE_msfblkd="${BUNDLE}/bin/release/msfblkd"
   echo "Prebuilt mode: running staged tests from ${BUNDLE} (no cargo in this run)"
 fi
 

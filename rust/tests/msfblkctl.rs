@@ -60,8 +60,17 @@ fn written_image(fixture: &Fixture) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Resolve the msfblkctl binary. Cargo sets CARGO_BIN_EXE_msfblkctl at compile time
+/// for host runs; the runtime var exists only for the prebuilt bundle runner. The
+/// compile-time value is the fallback so cargo-mode runs keep working.
+fn msfblkctl_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_msfblkctl")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_msfblkctl").into())
+        .into()
+}
+
 fn msfblkctl(args: &[&str], backing: &Path) -> io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_msfblkctl"))
+    Command::new(msfblkctl_bin())
         .args(args)
         .arg(backing)
         .output()
