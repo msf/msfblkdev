@@ -222,6 +222,18 @@ impl ReleaseStats {
     }
 }
 
+/// Where the cleaner runs. [`CleanerMode::Thread`] gives the writer a cleaner thread with
+/// bounded channels; the production default. [`CleanerMode::Inline`] runs each cleaner command
+/// in the writer's thread inside `send` and queues the event for the next poll, so one scripted
+/// request sequence gives a byte-identical backing (TODO-1 step 1). The daemon selects `Thread`;
+/// `serve --deterministic` arrives with TODO-1 step 3.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CleanerMode {
+    #[default]
+    Thread,
+    Inline,
+}
+
 /// Configuration for opening a volume.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VolumeOpenOptions {
@@ -244,6 +256,8 @@ pub struct VolumeOpenOptions {
     pub growth_capacity_bytes: Option<u64>,
     /// How freed segments are returned to the backing.
     pub backing_discard: BackingDiscard,
+    /// Where the cleaner runs.
+    pub cleaner: CleanerMode,
 }
 
 impl Default for VolumeOpenOptions {
@@ -255,6 +269,7 @@ impl Default for VolumeOpenOptions {
             heap: HeapBudgetOptions::default(),
             growth_capacity_bytes: None,
             backing_discard: BackingDiscard::default(),
+            cleaner: CleanerMode::default(),
         }
     }
 }

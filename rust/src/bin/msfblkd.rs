@@ -330,6 +330,9 @@ impl ServeConfig {
             },
             growth_capacity_bytes: self.growth_capacity_bytes,
             backing_discard: self.backing_discard,
+            // The daemon runs the threaded cleaner; `serve --deterministic` arrives with
+            // TODO-1 step 3.
+            cleaner: msfblk::CleanerMode::Thread,
             checkpoint_after_bytes: self
                 .checkpoint_after_bytes
                 .unwrap_or(msfblk::VolumeOpenOptions::default().checkpoint_after_bytes),
@@ -1235,7 +1238,14 @@ fn run_queue(
     let mut queue_error = None;
     let mut requests = request_counts::RequestCounts::new();
     let clock = MonotonicClock;
-    let mut maintenance = Maintenance::new(config, depth, volume.cleaner_wakeup_fd(), &clock);
+    let mut maintenance = Maintenance::new(
+        config,
+        depth,
+        volume
+            .cleaner_wakeup_fd()
+            .expect("the daemon opens the volume with the threaded cleaner"),
+        &clock,
+    );
     // The first tick runs after one idle wait, then maintenance settles into its own cadence.
     if let Err(error) = maintenance
         .arm_timer_for(&queue, config.idle_wait)
