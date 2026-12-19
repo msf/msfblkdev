@@ -228,12 +228,18 @@ fn packed_record_recovers_all_mappings_after_a_partial_in_memory_update() -> io:
         write_seven_hundred_pages(&mut volume)?;
         return Err(io::Error::other("packed release failpoint did not pause"));
     }
-    for boundary in [
+    let boundaries = [
         RECORD_WRITE_COMPLETE_FAILPOINT,
         MAPPING_PUBLISHED_FAILPOINT,
         LOG_FSYNC_COMPLETE_FAILPOINT,
-    ] {
-        for _ in 0..configured_crash_test_plan(3)?.repetitions {
+    ];
+    let plan = configured_crash_test_plan(boundaries.len() as u64)?;
+    for boundary in plan
+        .boundary_indices
+        .iter()
+        .map(|&index| boundaries[index as usize])
+    {
+        for _ in 0..plan.repetitions {
             let backing = fixture(700)?;
             sigkill_child_at_handshake(
                 "tests::packed_writes::packed_record_recovers_all_mappings_after_a_partial_in_memory_update",
@@ -280,8 +286,13 @@ fn preflight_checkpoint_crashes_preserve_the_previous_complete_group() -> io::Re
         DESCRIPTOR_WRITE_COMPLETE_FAILPOINT,
         DESCRIPTOR_FSYNC_COMPLETE_FAILPOINT,
     ];
-    for boundary in boundaries {
-        for _ in 0..configured_crash_test_plan(boundaries.len() as u64)?.repetitions {
+    let plan = configured_crash_test_plan(boundaries.len() as u64)?;
+    for boundary in plan
+        .boundary_indices
+        .iter()
+        .map(|&index| boundaries[index as usize])
+    {
+        for _ in 0..plan.repetitions {
             let backing = fixture(4)?;
             let mut volume = open_live_with_options(&backing.0, options)?;
             for lba in [0, PAGE] {
@@ -344,12 +355,18 @@ fn serial_release_recovers_only_completed_records_after_a_crash() -> io::Result<
     assert_eq!(stats.grouped_releases, 0, "the release crosses a segment");
     assert!(stats.records >= 3, "{stats:?}");
     volume.close()?;
-    for boundary in [
+    let boundaries = [
         RECORD_WRITE_COMPLETE_FAILPOINT,
         MAPPING_PUBLISHED_FAILPOINT,
         LOG_FSYNC_COMPLETE_FAILPOINT,
-    ] {
-        for _ in 0..configured_crash_test_plan(3)?.repetitions {
+    ];
+    let plan = configured_crash_test_plan(boundaries.len() as u64)?;
+    for boundary in plan
+        .boundary_indices
+        .iter()
+        .map(|&index| boundaries[index as usize])
+    {
+        for _ in 0..plan.repetitions {
             let backing = serial_fixture()?;
             sigkill_child_at_handshake(
                 "tests::packed_writes::serial_release_recovers_only_completed_records_after_a_crash",

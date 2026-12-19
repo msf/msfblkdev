@@ -92,8 +92,13 @@ fn relocation_and_barrier_crashes_keep_a_consistent_prefix_and_a_usable_volume()
         DESCRIPTOR_WRITE_COMPLETE_FAILPOINT,
         DESCRIPTOR_FSYNC_COMPLETE_FAILPOINT,
     ];
-    for boundary in boundaries {
-        for _ in 0..configured_crash_test_plan(boundaries.len() as u64)?.repetitions {
+    let plan = configured_crash_test_plan(boundaries.len() as u64)?;
+    for boundary in plan
+        .boundary_indices
+        .iter()
+        .map(|&index| boundaries[index as usize])
+    {
+        for _ in 0..plan.repetitions {
             let backing = TemporaryBacking::new()?;
             format_segments(&backing, 128, 12, 64)?;
             sigkill_child_at_handshake(
