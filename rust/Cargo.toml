@@ -26,3 +26,6 @@ hashbrown = { version = "=0.17.1", default-features = false }
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
+
+[dev-dependencies]
+hegeltest = "=0.54.5"
