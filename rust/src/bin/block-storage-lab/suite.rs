@@ -49,6 +49,11 @@ const GROUPS: [TestGroup; 7] = [
 pub fn run(config: Config, repo: &Path, mut evidence: Option<&mut Evidence>) -> io::Result<bool> {
     process::become_child_subreaper()?;
     let rust = repo.join("rust");
+    // Prebuilt mode: run the test executables staged by the host bundle instead of
+    // driving cargo. The guest keeps the toolchain but never compiles.
+    let testbins = std::env::var_os("BLOCK_STORAGE_TESTBINS_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir());
     let suite_deadline = Instant::now() + config.suite;
     if let Some(log) = evidence.as_deref_mut() {
         log.line(&format!("working directory: {}", rust.display()))?;
@@ -64,11 +69,16 @@ pub fn run(config: Config, repo: &Path, mut evidence: Option<&mut Evidence>) -> 
     }
 
     for group in GROUPS {
-        let list = cargo_command(
-            config.mode,
-            &rust,
-            &["test", "--quiet", group.target, "--", "--list"],
-        );
+        let list = match suite_command(config.mode, group, None, testbins.as_deref(), &rust) {
+            Some(command) => command,
+            None => {
+                println!(
+                    "[{}] skipped: doc tests run on the host (rustdoc compiles on the fly)",
+                    group.label
+                );
+                continue;
+            }
+        };
         let list_result = run_captured(list, suite_deadline, evidence.as_deref_mut())?;
         if !matches!(list_result.outcome, Outcome::Exit(ref status) if status.success()) {
             list_result.print_to_stderr()?;
@@ -89,11 +99,14 @@ pub fn run(config: Config, repo: &Path, mut evidence: Option<&mut Evidence>) -> 
                 );
                 return Ok(false);
             }
-            let command = cargo_command(
+            let command = suite_command(
                 config.mode,
+                group,
+                Some(test_name.as_str()),
+                testbins.as_deref(),
                 &rust,
-                &["test", "--quiet", group.target, &test_name, "--", "--exact"],
-            );
+            )
+            .expect("non-doc group always produces a command");
             let started = Instant::now();
             let deadline = suite_deadline.min(started + config.per_test);
             let result = run_captured(command, deadline, evidence.as_deref_mut())?;
@@ -141,18 +154,54 @@ pub fn run(config: Config, repo: &Path, mut evidence: Option<&mut Evidence>) -> 
     Ok(true)
 }
 
-fn cargo_command(mode: Mode, directory: &Path, args: &[&str]) -> Command {
+/// Build the command for one test group. In prebuilt mode (testbins set) this is
+/// the staged test executable run directly; otherwise it is `cargo test`. Returns
+/// None for the doc group in prebuilt mode — rustdoc compiles examples on the fly
+/// and cannot ship as a binary, so doc tests run on the host.
+fn suite_command(
+    mode: Mode,
+    group: TestGroup,
+    test_name: Option<&str>,
+    testbins: Option<&Path>,
+    rust: &Path,
+) -> Option<Command> {
+    if let Some(dir) = testbins {
+        if group.label == "doc" {
+            return None;
+        }
+        let mut command = Command::new(dir.join(group.label));
+        match test_name {
+            None => {
+                command.arg("--list");
+            }
+            Some(name) => {
+                command.arg(name).arg("--exact");
+            }
+        }
+        command.current_dir(rust);
+        if mode == Mode::EngineCrash {
+            command.env(CRASH_MODE_ENV, "acceptance");
+        }
+        return Some(command);
+    }
     let mut command = Command::new("cargo");
-    assert_eq!(args.first(), Some(&"test"), "suite runs Cargo tests only");
     command.arg("test");
-    if args.contains(&"--bin=block-storage-lab") {
+    if group.target == "--bin=block-storage-lab" {
         command.args(["--features", "lab"]);
     }
-    command.args(&args[1..]).current_dir(directory);
+    match test_name {
+        None => {
+            command.args(["--quiet", group.target, "--", "--list"]);
+        }
+        Some(name) => {
+            command.args(["--quiet", group.target, name, "--", "--exact"]);
+        }
+    }
+    command.current_dir(rust);
     if mode == Mode::EngineCrash {
         command.env(CRASH_MODE_ENV, "acceptance");
     }
-    command
+    Some(command)
 }
 
 struct Captured {

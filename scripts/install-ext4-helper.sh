@@ -11,9 +11,18 @@ if [[ ! "$SUDO_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
     exit 1
 fi
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-source_binary="$repo/rust/target/debug/block-storage-mount"
+# BLOCK_STORAGE_HELPER_BINARY lets the run-only VM flow point the installer at the
+# host-built bundle; otherwise fall back to the local cargo debug build.
+source_binary="${BLOCK_STORAGE_HELPER_BINARY:-$repo/rust/target/debug/block-storage-mount}"
+# Clean-room run-only guests have no cargo build tree. When the resolved source is
+# absent, take the helper from the host-built bundle (scripts/vm-bundle.sh) so the
+# installed helper always matches the binaries the tests run.
+if [[ ! -f "$source_binary" || -L "$source_binary" || ! -x "$source_binary" ]] \
+   && [[ -f "$repo/target/vm-bundle/bin/debug/block-storage-mount" ]]; then
+    source_binary="$repo/target/vm-bundle/bin/debug/block-storage-mount"
+fi
 if [[ ! -f "$source_binary" || -L "$source_binary" || ! -x "$source_binary" ]]; then
-    printf 'Build first as the normal user: make build-ext4\n' >&2
+    printf 'Build first as the normal user: make build-ext4 (or stage target/vm-bundle)\n' >&2
     exit 1
 fi
 uid=$(id -u "$SUDO_USER")

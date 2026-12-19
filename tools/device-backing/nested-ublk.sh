@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # BUG-1 field test of block-device backing, without root.
 #
-# An outer daemon serves a tmpfs file as /dev/ublkbN, which the normal user owns. That device
+# An outer daemon serves a backing file as /dev/ublkbN, which the normal user owns. That device
 # is the backing under test:
 #   1. The daemon formats it in place with --block-device.
 #   2. An inner daemon serves it, and a second format and msfblkctl check must be refused.
@@ -16,7 +16,12 @@ set -euo pipefail
 bin=${1:?usage: nested-ublk.sh <cargo target directory, such as rust/target/release>}
 daemon=$bin/msfblkd
 msfblkctl=$bin/msfblkctl
-dir=$(mktemp -d -p /tmp nested-ublk.XXXXXX)
+# Backing-store location. The outer image is preallocated to 1536 MiB; under a tmpfs /tmp that
+# pins 1.5 GiB of RAM for the whole run. Default to /var/tmp (disk-backed, page cache is
+# reclaimable) and let the caller redirect via NESTED_UBLK_WORKDIR onto whichever block
+# device or directory it wants to exercise as the backing store.
+workdir_root=${NESTED_UBLK_WORKDIR:-/var/tmp}
+dir=$(mktemp -d -p "$workdir_root" nested-ublk.XXXXXX)
 pids=()
 keep=0
 

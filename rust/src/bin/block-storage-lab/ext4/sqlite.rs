@@ -97,9 +97,7 @@ impl State {
                 "SQLite ledger fixture is not private mode 0700/0600",
             ));
         }
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .ok_or_else(|| io::Error::other("crate has no repository parent"))?;
+        let repo = crate::repo::repo_root();
         Ok(Self {
             filesystem,
             profile: Profile::WalFull,

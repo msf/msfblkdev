@@ -41,7 +41,12 @@ fn overwrites_at_full_logical_fill_survive_restart() -> io::Result<()> {
     // Make owns the private directory. The production formatter refuses existing paths.
     let dir = env::var_os("BLOCK_STORAGE_SMALL_FIXTURE").expect("run make test-compaction-small");
     let path = PathBuf::from(dir).join("backing.img");
-    let formatted = Command::new(env!("CARGO_BIN_EXE_msfblkd"))
+    // Cargo sets CARGO_BIN_EXE_msfblkd at compile time; the runtime var exists only
+    // for the prebuilt bundle runner (scripts/test-all.sh), which points it at the
+    // staged binary. The compile-time value is the fallback for cargo-mode runs.
+    let msfblkd = env::var_os("CARGO_BIN_EXE_msfblkd")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_msfblkd").into());
+    let formatted = Command::new(msfblkd)
         .arg("format")
         .arg(&path)
         .args(["--size-mib", "128", "--prealloc-mib", "185"])
